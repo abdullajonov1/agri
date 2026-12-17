@@ -113,7 +113,7 @@ describe("region-year-layers", () => {
   });
 
   describe("repaintShownRegionYearLayers", () => {
-    test("re-syncs, restores opacity and refreshes exports", () => {
+    test("re-syncs and restores opacity without forcing an export", () => {
       const faded: FakeLayer = { opacity: 0 };
       const shown = [entry(faded)];
       const host = makeFakeHost({
@@ -125,7 +125,7 @@ describe("region-year-layers", () => {
       expect(host._lastShownRegionYearLayers).toBe(shown);
       expect(faded.opacity).toBe(1);
       expect(jest.mocked(unlockShownRegionYearFieldScales)).toHaveBeenCalledWith(shown);
-      expect(jest.mocked(refreshRegionYearMapExports)).toHaveBeenCalledWith(shown);
+      expect(jest.mocked(refreshRegionYearMapExports)).not.toHaveBeenCalled();
     });
 
     test("skips when unmounted or no geography and survives sync errors", () => {
@@ -148,7 +148,7 @@ describe("region-year-layers", () => {
     });
   });
 
-  test("scheduleShownRegionYearSettleRepaint runs twice for the current zoom only", () => {
+  test("scheduleShownRegionYearSettleRepaint runs once for the current zoom only", () => {
     jest.useFakeTimers();
     const repaint = jest.fn();
     const host = makeFakeHost({
@@ -159,8 +159,8 @@ describe("region-year-layers", () => {
     scheduleShownRegionYearSettleRepaint(host, 3, -50, "goto");
     jest.advanceTimersByTime(0);
     expect(repaint).toHaveBeenCalledWith("goto");
-    jest.advanceTimersByTime(400);
-    expect(repaint).toHaveBeenCalledWith("goto:retry");
+    jest.advanceTimersByTime(1000);
+    expect(repaint).toHaveBeenCalledTimes(1);
 
     repaint.mockClear();
     scheduleShownRegionYearSettleRepaint(host, 2, 10, "old");

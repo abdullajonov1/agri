@@ -197,7 +197,7 @@ describe("map-filter-helpers", () => {
       });
       await applyFiltersPersistent(host);
       expect(jest.mocked(ensureRegionYearMapImagesReady)).toHaveBeenCalledWith(map, "2025", "A", 2000);
-      expect(jest.mocked(refreshRegionYearMapExports)).toHaveBeenCalled();
+      expect(jest.mocked(refreshRegionYearMapExports)).not.toHaveBeenCalled();
       expect(table.definitionExpression).toBe("(yil = 2025) AND (ndvi_status = 'yaxshi')");
       expect(jest.mocked(queryAgriUniqueIdsForWhere)).toHaveBeenCalledWith("(yil = 2025) AND (ndvi_status = 'yaxshi')");
       expect(spatial.definitionExpression).toBe("uniqueid IN (a,b)");
@@ -212,7 +212,7 @@ describe("map-filter-helpers", () => {
       await applyFiltersPersistent(host);
       await flush();
       expect(jest.mocked(host.syncShownRegionYearLayers)).toHaveBeenCalledTimes(2);
-      expect(jest.mocked(refreshRegionYearMapExports)).toHaveBeenCalledTimes(2);
+      expect(jest.mocked(refreshRegionYearMapExports)).toHaveBeenCalledTimes(1);
 
       jest.clearAllMocks();
       const deferred = applyHost({ state: { activeMapView: { view: { map } } as unknown as JimuMapView } });

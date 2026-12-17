@@ -166,6 +166,7 @@ describe("crop-renderer-service", () => {
       expect(r.type === "unique-value" && r.field).toBe("TURI");
       expect(host._cropRenderedLayers.has(layer)).toBe(true);
       expect(host._originalLayerRenderers.has(layer)).toBe(true);
+      expect(jest.mocked(host.refreshCropLayer)).not.toHaveBeenCalled();
     });
 
     test("single selected crop paints a simple renderer", async () => {
@@ -174,6 +175,7 @@ describe("crop-renderer-service", () => {
       await applyCropRenderer(host, 1);
       expect(rendererOf(layer).type).toBe("simple");
       expect(jest.mocked(host.queryDistinctCropValues)).not.toHaveBeenCalled();
+      expect(jest.mocked(host.refreshCropLayer)).not.toHaveBeenCalled();
     });
 
     test("skips layers without a crop field or distinct values", async () => {
