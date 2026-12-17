@@ -240,4 +240,50 @@ describe("queryVegetationRecentDayRegionCounts", () => {
     ]);
     expect(layer.executed.some((q) => String(q.where).includes("TIMESTAMP"))).toBe(true);
   });
+  describe("grouped day+region query", () => {
+    const isGrouped = (q: FakeQuery): boolean =>
+      (q.groupByFieldsForStatistics ?? []).some((f) => f.includes("INTERVAL '5' HOUR"));
+    const fiveDays = [
+      "2024-09-13",
+      "2024-09-12",
+      "2024-09-11",
+      "2024-09-10",
+      "2024-09-09",
+    ].map((d) => ({ region: "1724", expr2: d, cnt: 7 }));
+
+    test("one grouped query finds days and regions (1 + 5 queries for 5 days, 1 region)", async () => {
+      const layer = useLayer(
+        (q) => (isGrouped(q) ? fiveDays : []),
+        { queryFeatureCount: async () => 4 },
+      );
+      const out = await queryVegetationRecentDayRegionCounts(5);
+      expect(out.map((g) => g.date)).toEqual(fiveDays.map((r) => r.expr2));
+      expect(out[0].regions).toEqual([{ regionCode: "1724", fieldCount: 4 }]);
+      expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+      expect(layer.queryFeatureCount).toHaveBeenCalledTimes(5);
+      expect(String(layer.executed[0].where)).toContain("processed_at >= TIMESTAMP '");
+    });
+
+    test("falls back to the per-day flow when the grouped query fails", async () => {
+      const layer = useLayer(
+        (q) => {
+          if (isGrouped(q)) throw new Error("expression not supported");
+          return isMaxQuery(q) ? [{ max_processed_at: MAX_PROCESSED }] : [];
+        },
+        { queryFeatureCount: async () => 3 },
+      );
+      const out = await queryVegetationRecentDayRegionCounts(1);
+      expect(out.map((g) => g.date)).toEqual(["2024-09-13"]);
+      expect(layer.executed.some(isMaxQuery)).toBe(true);
+    });
+
+    test("falls back to the max(processed_at) flow when 14 days have no rows", async () => {
+      const layer = useLayer((q) =>
+        isMaxQuery(q) ? [{ max_processed_at: MAX_PROCESSED }] : [],
+      );
+      const out = await queryVegetationRecentDayRegionCounts(2);
+      expect(out.map((g) => g.date)).toEqual(["2024-09-13", "2024-09-12"]);
+      expect(layer.executed.some(isMaxQuery)).toBe(true);
+    });
+  });
 });
