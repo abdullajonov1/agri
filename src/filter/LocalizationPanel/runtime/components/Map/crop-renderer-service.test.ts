@@ -100,6 +100,40 @@ describe("crop-renderer-service", () => {
     });
   });
 
+  describe("queryDistinctCropValues once per layer", () => {
+    const urlKeyHost = (): ReturnType<typeof makeFakeHost> =>
+      makeFakeHost({ cropDistinctCacheKey: (l, f, w) => `${l.url}|${f}|${w}` });
+    const okFeatures = { features: [{ attributes: { turi: "Paxta" } }] };
+
+    test("region, district and crop on one layer send one query; another layer one more", async () => {
+      const host = urlKeyHost();
+      const queryFeatures = jest.fn(() => Promise.resolve(okFeatures));
+      const layerA = mkLayer({ url: "https://x/a/0", queryFeatures } as Partial<TestLayer>);
+      const layerB = mkLayer({ url: "https://x/b/0", queryFeatures } as Partial<TestLayer>);
+      await Promise.all([
+        queryDistinctCropValues(host, layerA, "turi", "1=1"),
+        queryDistinctCropValues(host, layerA, "turi", "1=1"),
+      ]);
+      await queryDistinctCropValues(host, layerA, "turi", "1=1");
+      expect(queryFeatures).toHaveBeenCalledTimes(1);
+      await queryDistinctCropValues(host, layerB, "turi", "1=1");
+      expect(queryFeatures).toHaveBeenCalledTimes(2);
+    });
+
+    test("a failed or empty result is retried next time", async () => {
+      const host = urlKeyHost();
+      const queryFeatures = jest
+        .fn()
+        .mockRejectedValueOnce(new Error("a"))
+        .mockRejectedValueOnce(new Error("b"))
+        .mockResolvedValueOnce(okFeatures);
+      const layer = mkLayer({ url: "https://x/c/0", queryFeatures } as Partial<TestLayer>);
+      await expect(queryDistinctCropValues(host, layer, "turi", "1=1")).resolves.toEqual([]);
+      await expect(queryDistinctCropValues(host, layer, "turi", "1=1")).resolves.toEqual(["Paxta"]);
+      expect(queryFeatures).toHaveBeenCalledTimes(3);
+    });
+  });
+
   describe("refreshCropLayer", () => {
     test("refreshes MapImage parent instead of the leaf", () => {
       const parentRefresh = jest.fn();
@@ -189,6 +223,22 @@ describe("crop-renderer-service", () => {
       expect(noField.renderer).toBeUndefined();
       expect(noValues.renderer).toBeUndefined();
       expect(jest.mocked(host.queryDistinctCropValues)).toHaveBeenCalledWith(noValues, "turi", "1=1");
+    });
+
+    test("does not reassign an identical renderer", async () => {
+      const layer = mkLayer({ loaded: true } as Partial<TestLayer>);
+      const host = applyHost([layer]);
+      await applyCropRenderer(host, 1);
+      const first = layer.renderer;
+      await applyCropRenderer(host, 1);
+      expect(layer.renderer).toBe(first);
+    });
+
+    test("queries the layer with 1=1 whatever its definitionExpression", async () => {
+      const layer = mkLayer({ loaded: true, definitionExpression: "viloyat='A'" } as Partial<TestLayer>);
+      const host = applyHost([layer]);
+      await applyCropRenderer(host, 1);
+      expect(jest.mocked(host.queryDistinctCropValues)).toHaveBeenCalledWith(layer, "TURI", "1=1");
     });
 
     test("stops when request is superseded and survives per-layer errors", async () => {
