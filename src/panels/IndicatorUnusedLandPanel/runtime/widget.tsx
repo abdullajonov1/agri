@@ -9,6 +9,7 @@ import { buildTumanEqualsSql, eqAposSmart, normalizeApos } from "../../../data/a
 import {
   buildYearLikeClause,
   joinAndClauses,
+  wrapStatsWhereWithAccess,
 } from "../../../controller/agri-where-builder";
 import { buildTurlarSqlClause } from "../../../shared/agri-crop-labels";
 import { combineAccessWhereIfFieldsExist } from "../../../shared/agri-access-config";
@@ -295,12 +296,17 @@ export default class AgriIndicatorUnusedLand extends React.PureComponent<
       if (idClause) clauses.push(idClause);
     }
 
+    const base = joinAndClauses(clauses, "1=1");
+    // Same as map land layers / reserve card: lock already scopes geography.
+    if (lockedViloyat) {
+      return wrapStatsWhereWithAccess(base, true);
+    }
     const fieldNames = (
       Array.isArray(this.state.layer?.fields)
         ? this.state.layer.fields
         : []
     ).map((field: __esri.Field) => String(field?.name || ""));
-    return combineAccessWhereIfFieldsExist(joinAndClauses(clauses, "1=1"), fieldNames);
+    return combineAccessWhereIfFieldsExist(base, fieldNames);
   }
 
   private readonly fetchValue = async (): Promise<void> => {

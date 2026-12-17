@@ -2,11 +2,18 @@ jest.mock("jimu-arcgis", () => ({}));
 jest.mock("../graff-log", () => ({ graffLog: jest.fn(), graffDebugCatch: jest.fn() }));
 jest.mock("../../../../gis/feature-layer-data", () => ({
   escapeArcGIS: (s: string): string => s.replace(/'/g, "''"),
-  withAgriAccessWhere: (s: string): string => s,
+  withAgriAccessWhere: (s: string): string =>
+    s === "1=1" || !s ? `access AND (${s || "1=1"})` : `${s} AND access`,
   isMapImageOwnedLayer: (): boolean => false,
 }));
 jest.mock("../../../../controller/agri-where-builder", () => ({
   buildYearLikeClause: (y: string): string => `yil LIKE '%${y}%'`,
+  wrapStatsWhereWithAccess: (s: string, locked: boolean): string =>
+    locked ? s : `${s} AND access`,
+}));
+jest.mock("../../../../gis/feature-layer/region-names", () => ({
+  regionDisplayNameToSoato: (name: string): string | null =>
+    /toshkent\s*viloyati/i.test(name) ? "1727" : null,
 }));
 const mockBootstrap = jest.fn();
 jest.mock("../../../../data/agri-bootstrap", () => ({
@@ -55,8 +62,10 @@ describe("buildWhereClause", () => {
   test("returns 1=0 without year or search", () => {
     expect(fh.buildWhereClause(wiredHost())).toBe("1=0");
   });
-  test("year only yields the year clause", () => {
-    expect(fh.buildWhereClause(wiredHost({ regionalFilters: reg({ yil: "2024" }) }))).toBe("yil LIKE '%2024%'");
+  test("year only yields the year clause (access ANDed when unlocked)", () => {
+    expect(fh.buildWhereClause(wiredHost({ regionalFilters: reg({ yil: "2024" }) }))).toBe(
+      "yil LIKE '%2024%' AND access",
+    );
   });
   test("numeric viloyat and tuman use region/district columns", () => {
     const host = wiredHost({
@@ -64,6 +73,13 @@ describe("buildWhereClause", () => {
       featureLayer: layerOf([field("region"), field("district")]),
     });
     expect(fh.buildWhereClause(host)).toBe("region = 1733 AND district = 5 AND yil LIKE '%2024%'");
+  });
+  test("locked viloyat display name maps via SOATO before Agri_table mappings", () => {
+    const host = wiredHost({
+      regionalFilters: reg({ yil: "1", viloyat: "Toshkent viloyati" }),
+      featureLayer: layerOf([field("region")]),
+    });
+    expect(fh.buildWhereClause(host)).toBe("region = 1727 AND yil LIKE '%1%'");
   });
   test("string typed region/district are quoted", () => {
     const host = wiredHost({
@@ -98,7 +114,7 @@ describe("buildWhereClause", () => {
     );
     expect(fh.buildWhereClause(host)).toContain("district = 12");
     const host2 = wiredHost({ regionalFilters: reg({ yil: "1", tuman: "X" }) }, { buildTumanNameClause: (): string => "" });
-    expect(fh.buildWhereClause(host2)).toBe("yil LIKE '%1%'");
+    expect(fh.buildWhereClause(host2)).toBe("yil LIKE '%1%' AND access");
   });
   test("vh with resolved ids uses ids clause, or 1=0 when empty", () => {
     const filters = reg({ yil: "1", vh: "Yaxshi" });
@@ -107,7 +123,7 @@ describe("buildWhereClause", () => {
     const b = wiredHost({ regionalFilters: filters, vhUniqueids: [] });
     expect(fh.buildWhereClause(b)).toContain("1=0");
     const c = wiredHost({ regionalFilters: filters, vhUniqueids: null });
-    expect(fh.buildWhereClause(c)).toBe("yil LIKE '%1%'");
+    expect(fh.buildWhereClause(c)).toBe("yil LIKE '%1%' AND access");
   });
   test("no vh uses ndvi status clause", () => {
     const host = wiredHost({ regionalFilters: reg({ yil: "1" }) }, { buildNdviStatusClauseForCurrentVh: (): string => "st='good'" });
@@ -117,9 +133,9 @@ describe("buildWhereClause", () => {
     const a = wiredHost({ regionalFilters: reg({ yil: "1" }), farmerInn: "12'3" }, { resolveFieldCaseInsensitive: (): string => "F_INN" });
     expect(fh.buildWhereClause(a)).toContain("UPPER(F_INN)=UPPER('12''3')");
     const b = wiredHost({ regionalFilters: reg({}), searchText: "ali", isSearchActive: true });
-    expect(fh.buildWhereClause(b)).toBe("(name LIKE 'ali')");
+    expect(fh.buildWhereClause(b)).toBe("(name LIKE 'ali') AND access");
     const c = wiredHost({ regionalFilters: reg({}), searchText: "ali", isSearchActive: true }, { buildSearchWhere: (): string => "1=0" });
-    expect(fh.buildWhereClause(c)).toBe("1=1");
+    expect(fh.buildWhereClause(c)).toBe("access AND (1=1)");
   });
 });
 

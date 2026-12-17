@@ -6,13 +6,16 @@ import {
     cloneAccessConfig,
     getInitialAccessConfig,
     makeGlobalGroupKey,
+    makeGlobalUserKey,
     makeGroupKey,
     makeId,
+    makeUserKey,
     type AccessConfig,
     type AccessFieldRule,
     type AccessRule,
     type DialogState,
     type PortalGroupInfo,
+    type PortalUserInfo,
 } from "./access-model";
 import * as ops from "./access-config-ops";
 import {
@@ -22,6 +25,7 @@ import {
 } from "./access-io";
 import { useAccessNotice } from "./use-access-notice";
 import { usePortalGroups } from "./use-portal-groups";
+import { usePortalUsers } from "./use-portal-users";
 import { useRuleForm, type RuleFormController } from "./use-rule-form";
 
 export interface AccessSettingController {
@@ -32,18 +36,23 @@ export interface AccessSettingController {
     notice: string | null;
     groupsInfo: Record<string, PortalGroupInfo>;
     groupsLoading: boolean;
+    usersInfo: Record<string, PortalUserInfo>;
+    usersLoading: boolean;
     selectedId: string;
     selectedField: AccessFieldRule | null;
     dialog: DialogState;
     setDialog: (dialog: DialogState) => void;
     selectedRuleIds: string[];
     selectedGroupKeys: string[];
+    selectedUserKeys: string[];
     formTitle: string;
     setFormTitle: (value: string) => void;
     formField: string;
     setFormField: (value: string) => void;
     formGroup: string;
     setFormGroup: (value: string) => void;
+    formUser: string;
+    setFormUser: (value: string) => void;
     ruleForm: RuleFormController;
     selectLeftItem: (id: string) => void;
     openAddField: () => void;
@@ -66,9 +75,20 @@ export interface AccessSettingController {
     openEditGlobalGroup: (groupIndex: number, groupValue: string) => void;
     saveGlobalGroup: () => void;
     deleteGlobalGroup: () => void;
+    toggleUserSelect: (key: string) => void;
+    deleteSelectedUsers: () => void;
+    openAddUser: (ruleId: string) => void;
+    openEditUser: (ruleId: string, userIndex: number, userValue: string) => void;
+    saveUser: () => void;
+    deleteUser: () => void;
+    openAddGlobalUser: () => void;
+    openEditGlobalUser: (userIndex: number, userValue: string) => void;
+    saveGlobalUser: () => void;
+    deleteGlobalUser: () => void;
     downloadJson: () => void;
     uploadJson: (event: React.ChangeEvent<HTMLInputElement>) => void;
     copyGroupId: (groupId: string) => Promise<void>;
+    copyUsername: (username: string) => Promise<void>;
     applyConfig: () => void;
     cancelConfigChanges: () => void;
 }
@@ -108,16 +128,19 @@ export function useAccessSetting(
     };
 
     const { groupsInfo, groupsLoading } = usePortalGroups(config);
+    const { usersInfo, usersLoading } = usePortalUsers(config);
 
     const [selectedId, setSelectedId] = React.useState<string>(GLOBAL_ACCESS_ID);
     const [dialog, setDialog] = React.useState<DialogState>(null);
 
     const [selectedRuleIds, setSelectedRuleIds] = React.useState<string[]>([]);
     const [selectedGroupKeys, setSelectedGroupKeys] = React.useState<string[]>([]);
+    const [selectedUserKeys, setSelectedUserKeys] = React.useState<string[]>([]);
 
     const [formTitle, setFormTitle] = React.useState<string>("");
     const [formField, setFormField] = React.useState<string>("");
     const [formGroup, setFormGroup] = React.useState<string>("");
+    const [formUser, setFormUser] = React.useState<string>("");
 
     const ruleForm = useRuleForm();
 
@@ -131,6 +154,7 @@ export function useAccessSetting(
     const resetSelection = (): void => {
         setSelectedRuleIds([]);
         setSelectedGroupKeys([]);
+        setSelectedUserKeys([]);
     };
 
     const selectLeftItem = (id: string): void => {
@@ -235,6 +259,7 @@ export function useAccessSetting(
         setDraftConfig((prev) => ops.removeRule(prev, selectedField.id, ruleId));
         setSelectedRuleIds((prev) => prev.filter((id) => id !== ruleId));
         setSelectedGroupKeys([]);
+        setSelectedUserKeys([]);
 
         setDialog(null);
     };
@@ -249,6 +274,7 @@ export function useAccessSetting(
         setDraftConfig((prev) => ops.removeRules(prev, selectedField.id, selectedRuleIds));
         setSelectedRuleIds([]);
         setSelectedGroupKeys([]);
+        setSelectedUserKeys([]);
     };
 
     const toggleGroupSelect = (key: string): void => {
@@ -355,6 +381,110 @@ export function useAccessSetting(
         setDialog(null);
     };
 
+    const toggleUserSelect = (key: string): void => {
+        setSelectedUserKeys((prev) => toggleItem(prev, key));
+    };
+
+    const deleteSelectedUsers = (): void => {
+        if (selectedUserKeys.length === 0) return;
+
+        if (selectedId === GLOBAL_ACCESS_ID) {
+            setDraftConfig((prev) => ops.removeGlobalUsersByKeys(prev, selectedUserKeys));
+        }
+
+        if (selectedField) {
+            setDraftConfig((prev) =>
+                ops.removeRuleUsersByKeys(prev, selectedField.id, selectedUserKeys)
+            );
+        }
+
+        setSelectedUserKeys([]);
+    };
+
+    const openAddUser = (ruleId: string): void => {
+        setFormUser("");
+        setDialog({ type: "addUser", payload: { ruleId } });
+    };
+
+    const openEditUser = (ruleId: string, userIndex: number, userValue: string): void => {
+        setFormUser(userValue);
+        setDialog({ type: "editUser", payload: { ruleId, userIndex } });
+    };
+
+    const saveUser = (): void => {
+        if (!selectedField || !formUser.trim()) return;
+
+        if (dialog?.type === "addUser") {
+            setDraftConfig((prev) =>
+                ops.addRuleUser(prev, selectedField.id, payload.ruleId, formUser.trim())
+            );
+        }
+
+        if (dialog?.type === "editUser") {
+            setDraftConfig((prev) =>
+                ops.updateRuleUser(
+                    prev,
+                    selectedField.id,
+                    payload.ruleId,
+                    payload.userIndex,
+                    formUser.trim()
+                )
+            );
+        }
+
+        setDialog(null);
+    };
+
+    const deleteUser = (): void => {
+        if (!selectedField || !payload) return;
+
+        setDraftConfig((prev) =>
+            ops.removeRuleUser(prev, selectedField.id, payload.ruleId, payload.userIndex)
+        );
+        setSelectedUserKeys((prev) =>
+            prev.filter((key) => key !== makeUserKey(payload.ruleId, payload.userIndex))
+        );
+
+        setDialog(null);
+    };
+
+    const openAddGlobalUser = (): void => {
+        setFormUser("");
+        setDialog({ type: "addGlobalUser" });
+    };
+
+    const openEditGlobalUser = (userIndex: number, userValue: string): void => {
+        setFormUser(userValue);
+        setDialog({ type: "editGlobalUser", payload: { userIndex } });
+    };
+
+    const saveGlobalUser = (): void => {
+        if (!formUser.trim()) return;
+
+        if (dialog?.type === "addGlobalUser") {
+            setDraftConfig((prev) => ops.addGlobalUser(prev, formUser.trim()));
+        }
+
+        if (dialog?.type === "editGlobalUser") {
+            setDraftConfig((prev) =>
+                ops.updateGlobalUser(prev, payload.userIndex, formUser.trim())
+            );
+        }
+
+        setDialog(null);
+    };
+
+    const deleteGlobalUser = (): void => {
+        if (!payload) return;
+
+        setDraftConfig((prev) => ops.removeGlobalUser(prev, payload.userIndex));
+        setSelectedUserKeys((prev) =>
+            prev.filter((key) => key !== makeGlobalUserKey(payload.userIndex))
+        );
+
+        setDialog(null);
+    };
+
     const downloadJson = (): void => {
         downloadAccessConfigJson(config);
     };
@@ -396,6 +526,15 @@ export function useAccessSetting(
         }
     };
 
+    const copyUsername = async (username: string): Promise<void> => {
+        try {
+            await copyTextToClipboard(username);
+            showNotice("Username скопирован");
+        } catch {
+            showNotice("Не удалось скопировать username");
+        }
+    };
+
     const applyConfig = (): void => {
         const nextConfig = cloneAccessConfig(config);
         const widgetConfig = props.config ?? Immutable.from<Config>({});
@@ -427,18 +566,23 @@ export function useAccessSetting(
         notice,
         groupsInfo,
         groupsLoading,
+        usersInfo,
+        usersLoading,
         selectedId,
         selectedField,
         dialog,
         setDialog,
         selectedRuleIds,
         selectedGroupKeys,
+        selectedUserKeys,
         formTitle,
         setFormTitle,
         formField,
         setFormField,
         formGroup,
         setFormGroup,
+        formUser,
+        setFormUser,
         ruleForm,
         selectLeftItem,
         openAddField,
@@ -461,9 +605,20 @@ export function useAccessSetting(
         openEditGlobalGroup,
         saveGlobalGroup,
         deleteGlobalGroup,
+        toggleUserSelect,
+        deleteSelectedUsers,
+        openAddUser,
+        openEditUser,
+        saveUser,
+        deleteUser,
+        openAddGlobalUser,
+        openEditGlobalUser,
+        saveGlobalUser,
+        deleteGlobalUser,
         downloadJson,
         uploadJson,
         copyGroupId,
+        copyUsername,
         applyConfig,
         cancelConfigChanges,
     };

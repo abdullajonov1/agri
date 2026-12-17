@@ -4,6 +4,17 @@ jest.mock("../../../shared/agri-access-config", () => ({
   ...jest.requireActual("../../../shared/agri-access-config"),
   combineAccessWhereIfFieldsExist: (w: string): string => w,
 }));
+jest.mock("../../../controller/agri-where-builder", () => {
+  const actual = jest.requireActual("../../../controller/agri-where-builder") as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...actual,
+    wrapStatsWhereWithAccess: (w: string, locked: boolean): string =>
+      locked ? w : `ACCESS(${w})`,
+  };
+});
 jest.mock("../../../shared/AgriDashboardSpinner", () => ({
   __esModule: true,
   default: (): JSX.Element => <div data-testid="spinner" />,

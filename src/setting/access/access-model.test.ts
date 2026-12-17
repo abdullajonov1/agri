@@ -51,40 +51,69 @@ describe("access-model", () => {
       to: undefined,
       values: ["10"],
       groups: ["g"],
+      users: [],
     });
+    expect(result.fullAccessUsers).toEqual([]);
   });
 
   test("normalizeLoadedConfig tolerates missing / non-object data", () => {
-    expect(normalizeLoadedConfig(undefined)).toEqual({ fullAccessGroups: [], rules: [] });
-    expect(normalizeLoadedConfig("x")).toEqual({ fullAccessGroups: [], rules: [] });
+    expect(normalizeLoadedConfig(undefined)).toEqual({
+      fullAccessGroups: [],
+      fullAccessUsers: [],
+      rules: [],
+    });
+    expect(normalizeLoadedConfig("x")).toEqual({
+      fullAccessGroups: [],
+      fullAccessUsers: [],
+      rules: [],
+    });
     const noRules = normalizeLoadedConfig({ rules: [{ id: "f", rules: "bad" }] });
     expect(noRules.rules[0]).toEqual({ id: "f", title: "", field: "", rules: [] });
   });
 
   test("cloneAccessConfig returns a deep copy", () => {
-    const original: AccessConfig = { fullAccessGroups: ["a"], rules: [] };
+    const original: AccessConfig = { fullAccessGroups: ["a"], fullAccessUsers: [], rules: [] };
     const copy = cloneAccessConfig(original);
     expect(copy).toEqual(original);
     expect(copy.fullAccessGroups).not.toBe(original.fullAccessGroups);
   });
 
   test("getInitialAccessConfig reads immutable or plain stored config", () => {
-    expect(getInitialAccessConfig(undefined)).toEqual({ fullAccessGroups: [], rules: [] });
-    const stored: AccessConfig = { fullAccessGroups: ["x"], rules: [] };
+    expect(getInitialAccessConfig(undefined)).toEqual({
+      fullAccessGroups: [],
+      fullAccessUsers: [],
+      rules: [],
+    });
+    const stored: AccessConfig = { fullAccessGroups: ["x"], fullAccessUsers: [], rules: [] };
     expect(getInitialAccessConfig({ accessConfig: stored })).toEqual(stored);
-    const immutable = { asMutable: (): AccessConfig => ({ fullAccessGroups: ["y"], rules: [] }) };
+    const immutable = {
+      asMutable: (): AccessConfig => ({
+        fullAccessGroups: ["y"],
+        fullAccessUsers: [],
+        rules: [],
+      }),
+    };
     expect(getInitialAccessConfig({ accessConfig: immutable }).fullAccessGroups).toEqual(["y"]);
   });
 
   test("getConfigGroupIds collects unique sorted ids", () => {
     const ids = getConfigGroupIds({
       fullAccessGroups: ["b", "a"],
+      fullAccessUsers: [],
       rules: [
         {
           id: "f",
           title: "",
           field: "x",
-          rules: [{ id: "r", operator: "equal", value: "1", groups: ["c", "a"] }],
+          rules: [
+            {
+              id: "r",
+              operator: "equal",
+              value: "1",
+              groups: ["c", "a"],
+              users: [],
+            },
+          ],
         },
       ],
     });

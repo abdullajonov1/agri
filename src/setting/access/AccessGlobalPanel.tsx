@@ -1,6 +1,7 @@
 import { React } from "jimu-core";
-import { makeGlobalGroupKey } from "./access-model";
+import { makeGlobalGroupKey, makeGlobalUserKey } from "./access-model";
 import { AccessGroupRow } from "./AccessGroupRow";
+import { AccessUserRow } from "./AccessUserRow";
 import type { AccessSettingController } from "./use-access-setting";
 
 interface PanelProps {
@@ -22,9 +23,26 @@ export function SelectedGroupsBar({ ctl }: PanelProps) {
     );
 }
 
-/** Right-hand panel for the "Full access" pseudo-field (1=1 groups). */
+/** Bulk "delete selected users" bar shown while any user checkbox is set. */
+export function SelectedUsersBar({ ctl }: PanelProps) {
+    if (ctl.selectedUserKeys.length === 0) return null;
+
+    return (
+        <div className="bulkActionBar">
+            <span>Выбрано пользователей: {ctl.selectedUserKeys.length}</span>
+
+            <button className="dangerButtonSmall" onClick={ctl.deleteSelectedUsers}>
+                Delete selected / Удалить выбранные
+            </button>
+        </div>
+    );
+}
+
+/** Right-hand panel for the "Full access" pseudo-field (1=1 groups/users). */
 export function AccessGlobalPanel({ ctl }: PanelProps) {
-    const { config, selectedGroupKeys } = ctl;
+    const { config, selectedGroupKeys, selectedUserKeys } = ctl;
+    const fullAccessGroups = config.fullAccessGroups ?? [];
+    const fullAccessUsers = config.fullAccessUsers ?? [];
 
     return (
         <>
@@ -34,41 +52,72 @@ export function AccessGlobalPanel({ ctl }: PanelProps) {
                     <div className="rightField">Условие: 1=1</div>
                 </div>
 
-                <button className="smallButton" onClick={ctl.openAddGlobalGroup}>
-                    + Add group / Добавить группу
-                </button>
+                <div className="rightHeaderActions">
+                    <button className="smallButton" onClick={ctl.openAddGlobalGroup}>
+                        + Add group / Добавить группу
+                    </button>
+                    <button className="smallButton" onClick={ctl.openAddGlobalUser}>
+                        + Add user / Добавить пользователя
+                    </button>
+                </div>
             </div>
 
             <div className="rulesArea">
                 <SelectedGroupsBar ctl={ctl} />
+                <SelectedUsersBar ctl={ctl} />
 
-                {config.fullAccessGroups.length === 0 ? (
+                {fullAccessGroups.length === 0 && fullAccessUsers.length === 0 ? (
                     <div className="emptyRules">
-                        Группы полного доступа ещё не добавлены
+                        Группы и пользователи полного доступа ещё не добавлены
                     </div>
                 ) : (
-                    config.fullAccessGroups.map((group, index) => {
-                        const groupKey = makeGlobalGroupKey(index);
+                    <>
+                        {fullAccessGroups.map((group, index) => {
+                            const groupKey = makeGlobalGroupKey(index);
 
-                        return (
-                            <AccessGroupRow
-                                key={`${group}_${index}`}
-                                groupId={group}
-                                groupInfo={ctl.groupsInfo[group]}
-                                groupsLoading={ctl.groupsLoading}
-                                onCopyGroupId={ctl.copyGroupId}
-                                isSelected={selectedGroupKeys.includes(groupKey)}
-                                onToggleSelect={() => { ctl.toggleGroupSelect(groupKey); }}
-                                onEdit={() => { ctl.openEditGlobalGroup(index, group); }}
-                                onDelete={() =>
-                                    { ctl.setDialog({
-                                        type: "deleteGlobalGroup",
-                                        payload: { groupIndex: index },
-                                    }); }
-                                }
-                            />
-                        );
-                    })
+                            return (
+                                <AccessGroupRow
+                                    key={`group_${group}_${index}`}
+                                    groupId={group}
+                                    groupInfo={ctl.groupsInfo[group]}
+                                    groupsLoading={ctl.groupsLoading}
+                                    onCopyGroupId={ctl.copyGroupId}
+                                    isSelected={selectedGroupKeys.includes(groupKey)}
+                                    onToggleSelect={() => { ctl.toggleGroupSelect(groupKey); }}
+                                    onEdit={() => { ctl.openEditGlobalGroup(index, group); }}
+                                    onDelete={() =>
+                                        { ctl.setDialog({
+                                            type: "deleteGlobalGroup",
+                                            payload: { groupIndex: index },
+                                        }); }
+                                    }
+                                />
+                            );
+                        })}
+
+                        {fullAccessUsers.map((username, index) => {
+                            const userKey = makeGlobalUserKey(index);
+
+                            return (
+                                <AccessUserRow
+                                    key={`user_${username}_${index}`}
+                                    username={username}
+                                    userInfo={ctl.usersInfo[username]}
+                                    usersLoading={ctl.usersLoading}
+                                    onCopyUsername={ctl.copyUsername}
+                                    isSelected={selectedUserKeys.includes(userKey)}
+                                    onToggleSelect={() => { ctl.toggleUserSelect(userKey); }}
+                                    onEdit={() => { ctl.openEditGlobalUser(index, username); }}
+                                    onDelete={() =>
+                                        { ctl.setDialog({
+                                            type: "deleteGlobalUser",
+                                            payload: { userIndex: index },
+                                        }); }
+                                    }
+                                />
+                            );
+                        })}
+                    </>
                 )}
             </div>
         </>

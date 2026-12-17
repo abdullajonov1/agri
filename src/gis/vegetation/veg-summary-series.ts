@@ -67,7 +67,31 @@ export function translateAccessWhereForSummary(access: string): string | null {
     result += text.slice(cursor, start) + (renamed ?? match[0]);
     cursor = start + match[0].length;
   }
-  return result + text.slice(cursor);
+  // Summary table keeps region_id/district_id as text — quote numeric codes
+  // from access (`region = 1727` → `region_id = '1727'`).
+  return quoteSummaryAccessNumericCodes(result + text.slice(cursor));
+}
+
+function quoteSummaryAccessNumericCodes(where: string): string {
+  const field = "region_id|district_id|crop_id|region|district";
+  return String(where ?? "")
+    .replace(
+      new RegExp(`\\b(${field})\\s*=\\s*(-?\\d+(?:\\.\\d+)?)\\b`, "gi"),
+      (_m, name: string, num: string) => `${name} = '${num}'`,
+    )
+    .replace(
+      new RegExp(
+        `\\b(${field})\\s+IN\\s*\\((\\s*-?\\d+(?:\\.\\d+)?(?:\\s*,\\s*-?\\d+(?:\\.\\d+)?)*)\\s*\\)`,
+        "gi",
+      ),
+      (_m, name: string, list: string) => {
+        const quoted = list
+          .split(",")
+          .map((part) => `'${part.trim()}'`)
+          .join(", ");
+        return `${name} IN (${quoted})`;
+      },
+    );
 }
 
 function buildCropClause(params: VegetationRegionalTimeseriesParams): string | null {

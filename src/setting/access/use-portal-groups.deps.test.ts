@@ -18,12 +18,21 @@ type RequestFn = (url: string) => Promise<{ data: { title?: string; total?: numb
 
 const makeConfig = (fullAccessGroups: string[], ruleValue = "a", ruleGroups: string[] = []): AccessConfig => ({
   fullAccessGroups,
+  fullAccessUsers: [],
   rules: [
     {
       id: "f1",
       title: "Field",
       field: "viloyat",
-      rules: [{ id: "r1", operator: "equal", value: ruleValue, groups: ruleGroups }],
+      rules: [
+        {
+          id: "r1",
+          operator: "equal",
+          value: ruleValue,
+          groups: ruleGroups,
+          users: [],
+        },
+      ],
     },
   ],
 });

@@ -39,6 +39,7 @@ import {
   VH_CATEGORY_TO_NDVI_STATUS,
   type VegetationRecentDayGroup,
   vegAccessCacheTag,
+  quoteVegAccessNumericCodes,
 } from "./veg-base";
 import {
   DEFAULT_VEG_FIELDS,
@@ -387,7 +388,8 @@ describe("queryVegFeatures", () => {
     const layer = makeFakeVegLayer(() => []);
     await queryVegFeatures(layer, { where: "district='5'" });
     const where = String(layer.executed[0].where);
-    expect(where).toContain("1724");
+    // Vegetation stores region as text — access `region = 1724` must be quoted.
+    expect(where).toContain("region = '1724'");
     expect(where).toContain("(district='5')");
   });
 
@@ -468,6 +470,18 @@ describe("queryDistinctFieldCount", () => {
     mockLoadModules.mockRejectedValue(new Error("offline"));
     const layer = makeFakeVegLayer(() => []);
     await expect(queryDistinctFieldCount(layer, "a=1", "u")).resolves.toBeNull();
+  });
+});
+
+describe("quoteVegAccessNumericCodes", () => {
+  test("quotes unquoted equality and IN lists for text veg fields", () => {
+    expect(quoteVegAccessNumericCodes("region = 1727")).toBe("region = '1727'");
+    expect(quoteVegAccessNumericCodes("(region = 1727) AND (district='5')")).toBe(
+      "(region = '1727') AND (district='5')",
+    );
+    expect(quoteVegAccessNumericCodes("region IN (1727, 1714)")).toBe(
+      "region IN ('1727', '1714')",
+    );
   });
 });
 

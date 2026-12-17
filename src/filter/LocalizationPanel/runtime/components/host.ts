@@ -15,6 +15,8 @@ export interface LocalizationConfig {
   polygonJoinField?: string;
   indicator?: { attributeField?: string };
   settings?: { zoomToSelection?: boolean };
+  /** External SSO IdP logout URL (supports `{redirect_uri}`), same as Geomodul. */
+  ssoLogoutUrl?: string;
 }
 
 export type LocalizationWidgetProps = AllWidgetProps<LocalizationConfig>;

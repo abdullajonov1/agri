@@ -8,8 +8,13 @@
  * queries it for its own fields (viloyat, tuman, maydon, turi, yil, f_name,
  * f_inn, f_cad, region, district, yld, crop_id, year1, year2, year3).
  */
-import { escapeAgriValue } from "../data/agri-sql";
-import { combineAccessWhere, onAccessWhereChange } from "../shared/agri-access-config";
+import { escapeAgriValue, eqAposSmart } from "../data/agri-sql";
+import {
+  combineAccessWhere,
+  getAccessWhere,
+  getLockedViloyat,
+  onAccessWhereChange,
+} from "../shared/agri-access-config";
 import { getAgriServiceUrls } from "../shared/agri-service-urls";
 import {
   createSingletonLayerLoader,
@@ -175,8 +180,56 @@ let agriTableUniqueIdSamplesPromise: Promise<string[]> | null = null;
  * Sample WHERE for id-style detection. Includes the access clause so a
  * restricted session does not read uniqueids from outside its rows.
  */
+/**
+ * Agri_table access WHERE. Prefer the UI viloyat lock (same as Pie/Region
+ * stats) so we never AND unquoted `region = 1727` onto text-typed region
+ * columns — that breaks Ekin turi crop maps with "Unable to complete".
+ * Falls back to quoting numeric codes from the access SQL.
+ */
+export function withAgriTableAccessWhere(mainWhere = "1=1"): string {
+  const access = getAccessWhere();
+  const base = String(mainWhere ?? "").trim() || "1=1";
+  // Deny / open: keep combineAccessWhere semantics (incl. fail-closed 1=0).
+  if (access === "1=0" || access === "1=1") {
+    return combineAccessWhere(base);
+  }
+
+  const locked = String(getLockedViloyat() || "").trim();
+  if (locked) {
+    const vilClause = eqAposSmart("viloyat", locked);
+    if (vilClause) {
+      return base === "1=1" ? vilClause : `(${vilClause}) AND (${base})`;
+    }
+  }
+
+  return quoteAgriTableAccessNumericCodes(combineAccessWhere(base));
+}
+
+/** Quote unquoted region/district codes so text or numeric columns both work. */
+export function quoteAgriTableAccessNumericCodes(where: string): string {
+  const field = "region|district|crop_id|soato|region_id|district_id";
+  return String(where ?? "")
+    .replace(
+      new RegExp(`\\b(${field})\\s*=\\s*(-?\\d+(?:\\.\\d+)?)\\b`, "gi"),
+      (_m, name: string, num: string) => `${name} = '${num}'`,
+    )
+    .replace(
+      new RegExp(
+        `\\b(${field})\\s+IN\\s*\\((\\s*-?\\d+(?:\\.\\d+)?(?:\\s*,\\s*-?\\d+(?:\\.\\d+)?)*)\\s*\\)`,
+        "gi",
+      ),
+      (_m, name: string, list: string) => {
+        const quoted = list
+          .split(",")
+          .map((part) => `'${part.trim()}'`)
+          .join(", ");
+        return `${name} IN (${quoted})`;
+      },
+    );
+}
+
 export function agriTableUniqueIdSampleWhere(): string {
-  return combineAccessWhere(`${AGRI_TABLE_JOIN_FIELD} IS NOT NULL`);
+  return withAgriTableAccessWhere(`${AGRI_TABLE_JOIN_FIELD} IS NOT NULL`);
 }
 
 /**
@@ -344,8 +397,8 @@ export async function queryAgriRegionDistrictMappings(): Promise<
     agriRegionDistrictMappingsPromise = (async () => {
       const { layer } = await getAgriTableDataLayer();
       const query = layer.createQuery();
-      // Agri_table has viloyat/region — same fields access rules use.
-      query.where = combineAccessWhere("1=1");
+      // Prefer viloyat lock / quoted region — see withAgriTableAccessWhere.
+      query.where = withAgriTableAccessWhere("1=1");
       query.groupByFieldsForStatistics = [
         "viloyat",
         "region",
@@ -404,7 +457,7 @@ export async function queryAgriTuriCropMappings(): Promise<
     agriTuriCropMappingsPromise = (async () => {
       const { layer } = await getAgriTableDataLayer();
       const query = layer.createQuery();
-      query.where = combineAccessWhere("1=1");
+      query.where = withAgriTableAccessWhere("1=1");
       query.groupByFieldsForStatistics = ["turi", "crop_id"];
       query.outStatistics = asStatisticDefinitions([
         {
@@ -473,7 +526,7 @@ export async function queryAgriTableAreaByUniqueId(
   const clauses = [`yil LIKE '${year}%'`, `${AGRI_TABLE_JOIN_FIELD} IS NOT NULL`];
   if (scope.region != null) clauses.push(`region='${escapeAgriValue(String(scope.region))}'`);
   if (scope.district != null) clauses.push(`district='${escapeAgriValue(String(scope.district))}'`);
-  const where = combineAccessWhere(clauses.join(" AND "));
+  const where = withAgriTableAccessWhere(clauses.join(" AND "));
 
   const cached = agriTableAreaCache.get(where);
   if (cached) return cached;

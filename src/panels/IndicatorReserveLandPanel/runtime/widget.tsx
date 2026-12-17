@@ -6,7 +6,7 @@ import { type AllWidgetProps, React } from "jimu-core";
 import AgriDashboardSpinner from "../../../shared/AgriDashboardSpinner";
 import AgriAnimatedCount from "../../../shared/AgriAnimatedCount";
 import { getAgriReserveLandLayer } from "../../../gis/agri-reserve-land-data-source";
-import { withAgriAccessWhere } from "../../../gis/feature-layer-data";
+import { wrapStatsWhereWithAccess } from "../../../controller/agri-where-builder";
 import {
   escapeArcGIS,
   escapeLikeLiteral,
@@ -317,7 +317,7 @@ export default class AgriIndicatorReserveLand extends React.PureComponent<
     const clauses: string[] = [];
 
     const year = this.extractYear(yil);
-    if (!year) return withAgriAccessWhere("1=0");
+    if (!year) return wrapStatsWhereWithAccess("1=0", false);
     clauses.push(`yil LIKE '${escapeLikeLiteral(year)}%'`);
 
     const effectiveViloyat = lockedViloyat || viloyat;
@@ -333,7 +333,12 @@ export default class AgriIndicatorReserveLand extends React.PureComponent<
 
     if (uniqueid) clauses.push(eqAposSmart("uniqueid", uniqueid));
 
-    return withAgriAccessWhere(clauses.join(" AND "));
+    // Skip access `region=` when already locked to a viloyat — reserve land
+    // is viloyat-scoped and has no region field on some services.
+    return wrapStatsWhereWithAccess(
+      clauses.join(" AND "),
+      Boolean(effectiveViloyat),
+    );
   }
 
   private readonly fetchValue = async (): Promise<void> => {

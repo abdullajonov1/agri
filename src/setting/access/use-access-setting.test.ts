@@ -9,6 +9,9 @@ import * as io from "./access-io";
 jest.mock("./use-portal-groups", () => ({
   usePortalGroups: () => ({ groupsInfo: {}, groupsLoading: false }),
 }));
+jest.mock("./use-portal-users", () => ({
+  usePortalUsers: () => ({ usersInfo: {}, usersLoading: false }),
+}));
 jest.mock("./access-io", () => ({
   ...jest.requireActual("./access-io"),
   copyTextToClipboard: jest.fn(),
@@ -26,12 +29,21 @@ const mockResolve = io.resolveAccessImport as jest.Mock<AccessConfig | null, unk
 
 const initial: AccessConfig = {
   fullAccessGroups: ["gFull"],
+  fullAccessUsers: [],
   rules: [
     {
       id: "f1",
       title: "Region",
       field: "viloyat",
-      rules: [{ id: "r1", operator: "equal", value: "Andijon", groups: ["gA", "gB"] }],
+      rules: [
+        {
+          id: "r1",
+          operator: "equal",
+          value: "Andijon",
+          groups: ["gA", "gB"],
+          users: [],
+        },
+      ],
     },
   ],
 } as unknown as AccessConfig;

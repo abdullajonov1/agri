@@ -8,6 +8,7 @@ import {
   isExactArcGisYmd,
 } from "../../data/agri-sql";
 import { extractYearDigits } from "../../controller/agri-where-builder";
+import { regionDisplayNameToSoato } from "../../gis/feature-layer/region-names";
 import { VH_TO_NDVI_STATUS } from "./vh-constants";
 
 export type AposHelpers = {
@@ -53,6 +54,12 @@ export function buildViloyatRegionSqlClause(
   const regionNum = key ? viloyatToRegion[key] : undefined;
   if (regionNum !== undefined && Number.isFinite(regionNum)) {
     return `region = '${regionNum}'`;
+  }
+
+  // Access locks use display names before Agri_table mappings finish.
+  const soato = regionDisplayNameToSoato(effectiveViloyat);
+  if (soato && /^\d+$/.test(soato)) {
+    return `region = '${Number(soato)}'`;
   }
 
   return helpers.eqAposSmart("viloyat", effectiveViloyat);

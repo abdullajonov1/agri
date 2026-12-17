@@ -2,9 +2,13 @@ import type { GraffWidgetHost } from "../graff-host";
 import { describeThrown } from "../graff-guards";
 import { toPlainValue } from "../../../../shared/agri-plain-object";
 import { escapeArcGIS, withAgriAccessWhere } from "../../../../gis/feature-layer-data";
-import { buildYearLikeClause } from "../../../../controller/agri-where-builder";
+import {
+  buildYearLikeClause,
+  wrapStatsWhereWithAccess,
+} from "../../../../controller/agri-where-builder";
 import { getAgriDashboardBootstrap } from "../../../../data/agri-bootstrap";
 import { getTuriCropLookupKey } from "../../../../shared/agri-crop-labels";
+import { regionDisplayNameToSoato } from "../../../../gis/feature-layer/region-names";
 import type { AgriGraffWidgetState, ConfiguredFilters, RecordData } from "../widget";
 import { VH_TO_NDVI_STATUS } from "../../../../filter/localization/vh-constants";
 import type { VegetationIndiceType } from "../../../../gis/agri-polygon-api-source";
@@ -48,19 +52,21 @@ export function buildWhereClause(host: GraffWidgetHost): string {
   if (viloyat) {
     const effectiveViloyat = host.normalizeApos(viloyat);
     const vilKey = host.makeRegionDistrictKey(effectiveViloyat);
-    if (hasRegion && /^\d+$/.test(effectiveViloyat)) {
-      clauses.push(
-        isRegionString
-          ? `region = '${escapeArcGIS(effectiveViloyat)}'`
-          : `region = ${Number(effectiveViloyat)}`,
-      );
+    let regionNum: number | undefined;
+    if (/^\d+$/.test(effectiveViloyat)) {
+      regionNum = Number(effectiveViloyat);
     } else if (
-      hasRegion &&
       vilKey &&
-      host._viloyatToRegion[vilKey] !== undefined &&
+      host._viloyatToRegion?.[vilKey] !== undefined &&
       Number.isFinite(host._viloyatToRegion[vilKey])
     ) {
-      const regionNum = host._viloyatToRegion[vilKey];
+      regionNum = host._viloyatToRegion[vilKey];
+    } else {
+      // Access locks use display names before Agri_table mappings finish.
+      const soato = regionDisplayNameToSoato(effectiveViloyat);
+      if (soato && /^\d+$/.test(soato)) regionNum = Number(soato);
+    }
+    if (hasRegion && regionNum != null && Number.isFinite(regionNum)) {
       clauses.push(
         isRegionString
           ? `region = '${escapeArcGIS(String(regionNum))}'`
@@ -135,7 +141,12 @@ export function buildWhereClause(host: GraffWidgetHost): string {
     });
   }
 
-  return withAgriAccessWhere(result);
+  // Jadval already scopes by region/viloyat when locked. Do not AND access
+  // `region = 1727` again (string vs number mismatch → Unable to complete).
+  const geographyLocked = Boolean(String(viloyat || "").trim());
+  return geographyLocked
+    ? wrapStatsWhereWithAccess(result, true)
+    : withAgriAccessWhere(result);
 }
 
 /**

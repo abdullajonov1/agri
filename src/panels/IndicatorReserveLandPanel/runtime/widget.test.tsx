@@ -24,9 +24,17 @@ jest.mock("../../../data/agri-filter-bus", () => ({
 jest.mock("../../../gis/agri-reserve-land-data-source", () => ({
   getAgriReserveLandLayer: (): Promise<unknown> => mockGetLayer() as Promise<unknown>,
 }));
-jest.mock("../../../gis/feature-layer-data", () => ({
-  withAgriAccessWhere: (w: string): string => `ACCESS(${w})`,
-}));
+jest.mock("../../../controller/agri-where-builder", () => {
+  const actual = jest.requireActual("../../../controller/agri-where-builder") as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...actual,
+    wrapStatsWhereWithAccess: (w: string, locked: boolean): string =>
+      locked ? w : `ACCESS(${w})`,
+  };
+});
 jest.mock("../../../data/agri-indicator-stats", () => ({
   queryIndicatorOutStat: (o: unknown): Promise<number> => mockQuery(o) as Promise<number>,
 }));
@@ -127,6 +135,8 @@ describe("AgriIndicatorReserveLand", () => {
     expect(where).not.toContain("Andijon");
     expect(where).toContain("Asaka");
     expect(where).toContain("u-1");
+    // Locked geography must not AND access region= onto reserve land.
+    expect(where).not.toContain("ACCESS(");
   });
 
   it("resolves selected crops to crop_id values via a cached grouped query", async () => {

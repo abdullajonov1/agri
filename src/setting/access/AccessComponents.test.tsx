@@ -93,26 +93,42 @@ describe("AccessRuleForm", () => {
 });
 
 describe("AccessGlobalPanel", () => {
-  const makeCtl = (groups: string[], selected: string[] = []): AccessSettingController =>
+  const makeCtl = (
+    groups: string[],
+    selected: string[] = [],
+    users: string[] = [],
+  ): AccessSettingController =>
     ({
-      config: { fullAccessGroups: groups, rules: [] },
+      config: { fullAccessGroups: groups, fullAccessUsers: users, rules: [] },
       selectedGroupKeys: selected,
+      selectedUserKeys: [],
       groupsInfo: {},
       groupsLoading: false,
+      usersInfo: {},
+      usersLoading: false,
       copyGroupId: jest.fn(async () => undefined),
+      copyUsername: jest.fn(async () => undefined),
       toggleGroupSelect: jest.fn(),
+      toggleUserSelect: jest.fn(),
       openEditGlobalGroup: jest.fn(),
       openAddGlobalGroup: jest.fn(),
+      openAddGlobalUser: jest.fn(),
+      openEditGlobalUser: jest.fn(),
       deleteSelectedGroups: jest.fn(),
+      deleteSelectedUsers: jest.fn(),
       setDialog: jest.fn(),
     }) as unknown as AccessSettingController;
 
   test("shows empty state and add button", () => {
     const ctl = makeCtl([]);
     render(<AccessGlobalPanel ctl={ctl} />);
-    expect(screen.getByText("Группы полного доступа ещё не добавлены")).toBeTruthy();
+    expect(
+      screen.getByText("Группы и пользователи полного доступа ещё не добавлены"),
+    ).toBeTruthy();
     fireEvent.click(screen.getByText("+ Add group / Добавить группу"));
     expect(ctl.openAddGlobalGroup).toHaveBeenCalled();
+    fireEvent.click(screen.getByText("+ Add user / Добавить пользователя"));
+    expect(ctl.openAddGlobalUser).toHaveBeenCalled();
   });
 
   test("renders group rows and routes row actions", () => {

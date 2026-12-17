@@ -190,6 +190,27 @@ describe("executeVhBarCompute early exits", () => {
     expect(out?.totalCount).toBe(0);
   });
 
+  test("access-locked display name resolves SOATO without viloyatToRegion map", async () => {
+    mockSummary.mockResolvedValue(null);
+    mockQueryDates.mockResolvedValue(["2025-09-30"]);
+    mockCounts.mockResolvedValue(counts([row("yaxshi", 4, 1)]));
+    const out = await executeVhBarCompute(
+      makeDeps({
+        state: {
+          viloyat: "Toshkent viloyati",
+          lockedViloyat: "Toshkent viloyati",
+          tuman: "",
+          yil: "2025",
+        },
+        viloyatToRegion: {},
+      }),
+    );
+    expect(mockCounts).toHaveBeenCalledWith(
+      expect.objectContaining({ region: 1727 }),
+    );
+    expect(areaOf(out)["2-Yaxshi"]).toBe(4);
+  });
+
   test("unknown tuman yields zero result", async () => {
     const out = await executeVhBarCompute(
       makeDeps({ state: { viloyat: "Buxoro", lockedViloyat: null, tuman: "Nowhere", yil: "2025" } }),

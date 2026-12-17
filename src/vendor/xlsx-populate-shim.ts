@@ -1,6 +1,9 @@
 /**
- * Lazy xlsx-populate — keeps Excel template styles/merges intact.
- * Loaded only when the user clicks the Excel toolbar button.
+ * xlsx-populate — keeps Excel template styles/merges intact.
+ *
+ * Uses webpackMode "eager" so the library is in widget.js instead of
+ * widgets/chunks/* (Portal CDN resolves those via jimuConfig.baseUrl and
+ * returns 403/404 on Enterprise). Still async so call sites await a Promise.
  */
 
 export type PopulateSheet = {
@@ -31,7 +34,9 @@ let cached: Promise<XlsxPopulateModule> | null = null;
 
 export function loadXlsxPopulate(): Promise<XlsxPopulateModule> {
   if (!cached) {
-    cached = import("./xlsx-populate.browser.js").then((raw: unknown) => {
+    cached = import(
+      /* webpackMode: "eager" */ "./xlsx-populate.browser.js"
+    ).then((raw: unknown) => {
       const mod = raw as { default?: unknown; XlsxPopulate?: unknown } | null;
       const X = (mod && (mod.default || mod.XlsxPopulate || mod)) as XlsxPopulateModule;
       if (!X || typeof X.fromDataAsync !== "function") {
@@ -39,7 +44,7 @@ export function loadXlsxPopulate(): Promise<XlsxPopulateModule> {
       }
       return X;
     });
-    // A failed chunk load (network blip) must not break every later export.
+    // A failed resolve must not break every later export.
     cached.catch(() => {
       cached = null;
     });

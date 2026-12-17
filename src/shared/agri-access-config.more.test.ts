@@ -1,9 +1,10 @@
 let mockGroups: Array<{ id: string }> = [];
+let mockUsername = "";
 
 jest.mock("jimu-core", () => ({
   getAppStore: () => ({
-    getState: (): { user: { groups: Array<{ id: string }> } } => ({
-      user: { groups: mockGroups },
+    getState: (): { user: { groups: Array<{ id: string }>; username?: string } } => ({
+      user: { groups: mockGroups, username: mockUsername },
     }),
   }),
 }));
@@ -20,6 +21,7 @@ import {
   normalizeAccessConfig,
   resolveAllowedViloyatsForGroups,
   setAccessConfig,
+  setAccessRuntimeIdentity,
   summarizeAccessConfigDiff,
   validateAccessConfigImport,
   type AccessConfig,
@@ -34,12 +36,14 @@ const rule = (partial: Partial<AccessRule>): AccessRule => ({
   id: "r",
   operator: "equal",
   groups: [],
+  users: [],
   ...partial,
 });
 
 function viloyatConfig(): AccessConfig {
   return {
     fullAccessGroups: ["admins"],
+    fullAccessUsers: [],
     rules: [
       {
         id: "f1",
@@ -64,16 +68,22 @@ function viloyatConfig(): AccessConfig {
 
 beforeEach(() => {
   mockGroups = [];
+  mockUsername = "";
+  setAccessRuntimeIdentity({ username: "", groupIds: null });
 });
 
 describe("buildAccessRuleWhere", () => {
-  test("equal quotes strings, passes numbers and booleans", () => {
+  test("equal quotes strings; code fields stay unquoted numbers", () => {
     expect(buildAccessRuleWhere("viloyat", rule({ value: "Farg'ona" }))).toBe(
       "viloyat = 'Farg''ona'",
     );
-    expect(buildAccessRuleWhere("region", rule({ value: " 12 " }))).toBe("region = 12");
+    expect(buildAccessRuleWhere("region", rule({ value: " 12 " }))).toBe(
+      "region = 12",
+    );
     expect(buildAccessRuleWhere("flag", rule({ value: "TRUE" }))).toBe("flag = true");
-    expect(buildAccessRuleWhere("n", rule({ value: "-1.5" }))).toBe("n = -1.5");
+    expect(buildAccessRuleWhere("n", rule({ value: "-1.5" }))).toBe(
+      "(n = -1.5 OR n = '-1.5')",
+    );
   });
 
   test("range, include and like", () => {
@@ -83,6 +93,9 @@ describe("buildAccessRuleWhere", () => {
     expect(
       buildAccessRuleWhere("viloyat", rule({ operator: "include", values: ["A", "1", "bad;drop"] })),
     ).toBe("viloyat IN ('A', 1)");
+    expect(
+      buildAccessRuleWhere("region", rule({ operator: "include", values: ["1727", "1714"] })),
+    ).toBe("region IN (1727, 1714)");
     expect(buildAccessRuleWhere("name", rule({ operator: "like", value: "Tosh" }))).toBe(
       "name LIKE 'Tosh'",
     );
@@ -109,8 +122,16 @@ describe("buildAccessRuleWhere", () => {
 
 describe("normalizeAccessConfig", () => {
   test("non-object -> empty config", () => {
-    expect(normalizeAccessConfig(null)).toEqual({ fullAccessGroups: [], rules: [] });
-    expect(normalizeAccessConfig("x")).toEqual({ fullAccessGroups: [], rules: [] });
+    expect(normalizeAccessConfig(null)).toEqual({
+      fullAccessGroups: [],
+      fullAccessUsers: [],
+      rules: [],
+    });
+    expect(normalizeAccessConfig("x")).toEqual({
+      fullAccessGroups: [],
+      fullAccessUsers: [],
+      rules: [],
+    });
   });
 
   test("maps legacy operator aliases and stringifies values", () => {
@@ -214,9 +235,9 @@ describe("validateAccessConfigImport", () => {
 
 describe("summarizeAccessConfigDiff", () => {
   test("counts groups, fields and rules", () => {
-    const empty: AccessConfig = { fullAccessGroups: [], rules: [] };
+    const empty: AccessConfig = { fullAccessGroups: [], fullAccessUsers: [], rules: [] };
     expect(summarizeAccessConfigDiff(empty, viloyatConfig())).toBe(
-      "Full-access groups: 0 → 1\nField definitions: 0 → 2\nRules: 0 → 5",
+      "Full-access groups: 0 → 1\nFull-access users: 0 → 0\nField definitions: 0 → 2\nRules: 0 → 5",
     );
   });
 });
@@ -279,6 +300,7 @@ describe("setAccessConfig computed state", () => {
     mockGroups = [{ id: "g" }];
     setAccessConfig({
       fullAccessGroups: [],
+      fullAccessUsers: [],
       rules: [{ id: "f", title: "", field: "soato", rules: [rule({ value: "1703", groups: ["g"] })] }],
     });
     expect(getAccessWhere()).toBe("soato = 1703");
@@ -290,6 +312,69 @@ describe("setAccessConfig computed state", () => {
     setAccessConfig(viloyatConfig());
     expect(isAccessDenied()).toBe(true);
     expect(combineAccessWhere("yil=2024")).toBe("(1=0) AND (yil=2024)");
+  });
+
+  test("full access user -> 1=1 even without matching groups", () => {
+    mockUsername = "admin.user";
+    setAccessConfig({
+      ...viloyatConfig(),
+      fullAccessUsers: ["admin.user"],
+    });
+    expect(getAccessWhere()).toBe("1=1");
+    expect(access.fullAccess).toBe(true);
+  });
+
+  test("rule user gets the rule WHERE without group membership", () => {
+    mockUsername = "andijon.user";
+    setAccessConfig({
+      fullAccessGroups: [],
+      fullAccessUsers: [],
+      rules: [
+        {
+          id: "f1",
+          title: "Viloyat",
+          field: "viloyat",
+          rules: [
+            rule({
+              id: "a",
+              value: "Andijon",
+              groups: ["g-and"],
+              users: ["andijon.user"],
+            }),
+          ],
+        },
+      ],
+    });
+    expect(getAccessWhere()).toBe("viloyat = 'Andijon'");
+    expect(access.lockedViloyat).toBe("Andijon");
+  });
+
+  test("region-code rule for a user locks the display name and keeps region SQL", () => {
+    setAccessRuntimeIdentity({ username: "AdminAi", groupIds: [] });
+    setAccessConfig({
+      fullAccessGroups: [],
+      fullAccessUsers: [],
+      rules: [
+        {
+          id: "ter",
+          title: "ter",
+          field: "region",
+          rules: [
+            rule({
+              id: "r1",
+              value: "1727",
+              groups: [],
+              users: ["AdminAi"],
+            }),
+          ],
+        },
+      ],
+    });
+    expect(getAccessWhere()).toBe("region = 1727");
+    expect(access.lockedViloyat).toBe("Toshkent viloyati");
+    expect(
+      resolveAllowedViloyatsForGroups([], undefined, "AdminAi"),
+    ).toEqual(["Toshkent viloyati"]);
   });
 });
 

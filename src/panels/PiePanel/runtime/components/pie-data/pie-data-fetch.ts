@@ -273,6 +273,11 @@ export async function _doFetchCategoryData(host: PieWidgetHost): Promise<void> {
   }
 
   if (host.state.connectionStatus !== "connected") {
+    // Do not leave the blocking loader on forever when connect is still
+    // pending — map/DS connect will re-trigger fetchCategoryData.
+    if (host.state.loading) {
+      host.setState({ loading: false });
+    }
     return;
   }
 

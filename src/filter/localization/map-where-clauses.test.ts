@@ -57,8 +57,14 @@ describe("buildViloyatRegionSqlClause", () => {
   });
 
   test("unmapped name falls back to text equality", () => {
-    expect(buildViloyatRegionSqlClause("Navoiy", {}, helpers)).toBe(
-      "viloyat = 'Navoiy'",
+    expect(buildViloyatRegionSqlClause("Atlantis", {}, helpers)).toBe(
+      "viloyat = 'Atlantis'",
+    );
+  });
+
+  test("known display name falls back to SOATO without Agri_table map", () => {
+    expect(buildViloyatRegionSqlClause("Toshkent viloyati", {}, helpers)).toBe(
+      "region = '1727'",
     );
   });
 });

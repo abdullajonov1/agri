@@ -12,10 +12,15 @@ jest.mock("jimu-arcgis", () => ({
   loadArcGISJSAPIModules: () => Promise.reject(new Error("no layer")),
 }));
 
-import { setAccessConfig } from "../shared/agri-access-config";
+import {
+  setAccessConfig,
+  setAccessRuntimeIdentity,
+} from "../shared/agri-access-config";
 import {
   agriTableUniqueIdSampleWhere,
+  quoteAgriTableAccessNumericCodes,
   queryAgriUniqueIdsForWhere,
+  withAgriTableAccessWhere,
 } from "./agri-table-data-source";
 
 describe("agri table uniqueid access", () => {
@@ -60,5 +65,36 @@ describe("agri table uniqueid access", () => {
     const where = agriTableUniqueIdSampleWhere();
     expect(where).toContain("uniqueid IS NOT NULL");
     expect(where).toContain("Toshkent viloyati");
+  });
+
+  test("region-code user lock uses viloyat equality for Agri_table", () => {
+    setAccessRuntimeIdentity({ username: "AdminAi", groupIds: [] });
+    setAccessConfig({
+      fullAccessGroups: [],
+      fullAccessUsers: [],
+      rules: [
+        {
+          id: "ter",
+          title: "ter",
+          field: "region",
+          rules: [
+            {
+              id: "r1",
+              operator: "equal",
+              value: "1727",
+              groups: [],
+              users: ["AdminAi"],
+            },
+          ],
+        },
+      ],
+    });
+    expect(withAgriTableAccessWhere("1=1")).toBe("viloyat='Toshkent viloyati'");
+    expect(withAgriTableAccessWhere("uniqueid IS NOT NULL")).toContain(
+      "Toshkent viloyati",
+    );
+    expect(quoteAgriTableAccessNumericCodes("region = 1727")).toBe(
+      "region = '1727'",
+    );
   });
 });

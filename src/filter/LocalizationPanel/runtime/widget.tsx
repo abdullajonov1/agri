@@ -47,6 +47,10 @@ import {
 } from "./components/GraffSearch/graff-search-service";
 import { syncShownRegionYearLayers } from "./components/Map/region-year-layers";
 import {
+  exportAgriReport,
+  resolveExportViloyat,
+} from "./components/Toolbar/report-export";
+import {
   buildVhMapUniqueIdCacheKey,
   computeVhBarData,
   executeComputeVhBarData,
@@ -274,7 +278,9 @@ export default class AgriLocalization
 
   handleLogout = (): void => {
     this.setState({ showProfileMenu: false });
-    void logoutFromAccount();
+    void logoutFromAccount({
+      ssoLogoutUrl: this.props.config?.ssoLogoutUrl,
+    });
   };
 
   handleExportReport = (): void => {
@@ -285,15 +291,14 @@ export default class AgriLocalization
       return;
     }
     this.setState({ reportExporting: true, error: null });
-    void import("./components/Toolbar/report-export")
-      .then(({ exportAgriReport, resolveExportViloyat }) => {
-        const viloyat = resolveExportViloyat(this.state.viloyat, this.state.lockedViloyat);
-        return exportAgriReport({
-          yil,
-          viloyat,
-          tuman: viloyat ? String(this.state.tuman || "").trim() : "",
-        });
-      })
+    // Static import — Portal CDN cannot serve widgets/chunks/* (403/404 via
+    // jimuConfig.baseUrl). Same reason geotiff codecs and panels are eager.
+    const viloyat = resolveExportViloyat(this.state.viloyat, this.state.lockedViloyat);
+    void exportAgriReport({
+      yil,
+      viloyat,
+      tuman: viloyat ? String(this.state.tuman || "").trim() : "",
+    })
       .catch((err: unknown) => {
         if (!this._isMounted) return;
         const message =

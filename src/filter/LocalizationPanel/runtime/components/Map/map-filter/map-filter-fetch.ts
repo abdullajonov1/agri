@@ -72,6 +72,12 @@ export const fetchDataWithCurrentState = async (host: LocalizationHost) => {
       !!String(turi || "").trim() ||
       host.getSelectedTurlar().length > 0 ||
       !!String(host.state.vh || "").trim();
+    // Region-year MapImage can paint while configured FeatureLayer counts
+    // fail (schema / access mismatch). Prefer the painted layer over a
+    // false "Ma'lumot topilmadi" toast.
+    const mapImageShown =
+      Array.isArray(host._lastShownRegionYearLayers) &&
+      host._lastShownRegionYearLayers.length > 0;
     if (vhSelected) {
       const vhMapEmpty =
         Array.isArray(host._vhMapUniqueIds) &&
@@ -79,7 +85,7 @@ export const fetchDataWithCurrentState = async (host: LocalizationHost) => {
       host.setMapNoData(vhMapEmpty, "vegetation");
     } else {
       host.setMapNoData(
-        hasScopedFilter && totalCountFromService === 0,
+        hasScopedFilter && totalCountFromService === 0 && !mapImageShown,
         "data",
       );
     }

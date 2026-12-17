@@ -13,8 +13,11 @@ import {
   eqAposSmart,
   buildTumanEqualsSql,
 } from "../data/agri-sql";
+import {
+  combineAccessWhere,
+  getAccessWhere,
+} from "../shared/agri-access-config";
 import { buildTurlarSqlClause } from "../shared/agri-crop-labels";
-import { withAgriAccessWhere } from "../gis/feature-layer-data";
 
 export type YearLikeOptions = {
   /** SQL field name (default: yil). */
@@ -76,6 +79,24 @@ export function buildYearLikeClause(
   return `${field} LIKE '%${safe}%'`;
 }
 
+/**
+ * Attach portal access WHERE, unless geography is already locked by viloyat.
+ * Per-user `region = 1727` rules must not be ANDed onto MapImage field layers
+ * that only have `viloyat` — that fails with "Unable to complete operation".
+ * UI lock (`lockedViloyat` → viloyat=…) already scopes those queries.
+ */
+export function wrapStatsWhereWithAccess(
+  base: string,
+  geographyLocked: boolean,
+): string {
+  const access = getAccessWhere();
+  const normalized = String(base ?? "").trim() || "1=1";
+  if (access === "1=0") return "1=0";
+  if (access === "1=1") return normalized;
+  if (geographyLocked) return normalized;
+  return combineAccessWhere(normalized);
+}
+
 /** Join non-empty SQL fragments with AND. */
 export function joinAndClauses(
   clauses: Array<string | null | undefined>,
@@ -123,7 +144,10 @@ export function buildRegionAggregatesWhere(
   void input.turi;
   void input.turlar;
 
-  return withAgriAccessWhere(joinAndClauses(clauses, "1=1"));
+  return wrapStatsWhereWithAccess(
+    joinAndClauses(clauses, "1=1"),
+    Boolean(effectiveLock),
+  );
 }
 
 /**
@@ -176,7 +200,10 @@ export function buildPieStatsWhere(
     clauses.push(`UPPER(f_inn)=UPPER('${escapeArcGIS(farmerInn)}')`);
   }
 
-  return withAgriAccessWhere(joinAndClauses(clauses, "1=1"));
+  return wrapStatsWhereWithAccess(
+    joinAndClauses(clauses, "1=1"),
+    Boolean(includeViloyat && scopeViloyat),
+  );
 }
 
 /**
@@ -205,7 +232,9 @@ export function buildIndicatorStatsWhere(
     if (yearClause) clauses.push(yearClause);
   }
 
-  const viloyat = String(input.viloyat || "").trim();
+  const viloyat = String(
+    input.viloyat || input.lockedViloyat || "",
+  ).trim();
   const tuman = String(input.tuman || "").trim();
   if (includeViloyat && viloyat) {
     const vilClause = eqAposSmart("viloyat", viloyat);
@@ -230,5 +259,8 @@ export function buildIndicatorStatsWhere(
     clauses.push(`(${zeroField} > 0)`);
   }
 
-  return withAgriAccessWhere(joinAndClauses(clauses, "1=1"));
+  return wrapStatsWhereWithAccess(
+    joinAndClauses(clauses, "1=1"),
+    Boolean(includeViloyat && viloyat),
+  );
 }

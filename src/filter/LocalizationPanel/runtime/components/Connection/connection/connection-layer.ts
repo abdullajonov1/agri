@@ -435,7 +435,14 @@ export const runInitialDataLoad = (host: LocalizationHost): Promise<void> => {
       host.fetchAndStoreRegionDistrictMappings(),
     ]);
     if (!host._isMounted) return;
-    await host.applyMapFiltersOptimized();
+    // Locked users already have a region — zoom/reveal that MapImage like a
+    // manual viloyat pick. Unrestricted accounts stay on republic home.
+    const locked = String(host.state.lockedViloyat || "").trim();
+    await host.applyMapFiltersOptimized(
+      locked
+        ? { mode: "selection", reason: "region" }
+        : { mode: "home", reason: "other" },
+    );
     // Warm all region MapImages for the default year so the first viloyat
     // click does not pay cold layer.load() latency.
     host.warmYearRegionMapImages();
@@ -517,14 +524,21 @@ export const fetchFilterOptions = async (host: LocalizationHost) => {
     // for 1h — re-selecting them reuses data without UI restore.
     const nextYil = prevStillValid ? prevYil : latest;
 
+    // Access / group scope may already have locked one viloyat in
+    // finalizeConnection. Do not wipe that lock — republic reset is only
+    // for unrestricted accounts. Without this, region=1727 users briefly
+    // lock then lose the MapImage layer on initial filter load.
+    const lockedViloyat = String(host.state.lockedViloyat || "").trim() || null;
+    const nextViloyat = lockedViloyat || "";
+
     host.setState({
       yilOptions: sorted,
       yil: nextYil,
-      viloyat: "",
+      viloyat: nextViloyat,
       tuman: "",
       turi: "",
       turlar: [],
-      lockedViloyat: null,
+      lockedViloyat,
       vh: "",
       loadingFilters: false,
       loading: false,

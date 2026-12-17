@@ -4,9 +4,12 @@ jest.mock("jimu-arcgis", () => ({
 }));
 jest.mock("jimu-core", () => ({ React: jest.requireActual("react") }));
 const mockAccess = jest.fn((where: string, _fields: string[]): string => where);
+const mockGetAccess = jest.fn((): string => "1=1");
 jest.mock("../shared/agri-access-config", () => ({
   ...jest.requireActual("../shared/agri-access-config"),
-  combineAccessWhereIfFieldsExist: (where: string, fields: string[]): string => mockAccess(where, fields),
+  combineAccessWhereIfFieldsExist: (where: string, fields: string[]): string =>
+    mockAccess(where, fields),
+  getAccessWhere: (): string => mockGetAccess(),
 }));
 
 import {
@@ -72,6 +75,19 @@ describe("buildLandLayerWhere", () => {
     const where = buildLandLayerWhere({ fields: textFields }, { ...SCOPE, lockedViloyat: "Andijon viloyati" });
     expect(where).toContain("Andijon");
     expect(where).not.toContain("Sirdaryo");
+  });
+
+  it("skips access AND when geography is already locked", () => {
+    mockAccess.mockClear();
+    mockAccess.mockImplementation((where: string) => where);
+    mockGetAccess.mockReturnValue("region = 1727");
+    const where = buildLandLayerWhere(
+      { fields: textFields },
+      { ...SCOPE, lockedViloyat: "Toshkent viloyati" },
+    );
+    expect(where).toContain("Toshkent");
+    expect(where).toContain("yil LIKE '2026%'");
+    expect(mockAccess).not.toHaveBeenCalled();
   });
 
   it("uses `district` for a numeric tuman and `tuman` for a name", () => {

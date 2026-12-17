@@ -3,14 +3,15 @@ import type { AccessConfig } from "./access-model";
 
 const base = (): AccessConfig => ({
   fullAccessGroups: ["g0", "g1", "g2"],
+  fullAccessUsers: ["u0", "u1"],
   rules: [
     {
       id: "f1",
       title: "Region",
       field: "viloyat",
       rules: [
-        { id: "r1", operator: "equal", value: "A", groups: ["a", "b"] },
-        { id: "r2", operator: "like", value: "B", groups: ["c"] },
+        { id: "r1", operator: "equal", value: "A", groups: ["a", "b"], users: ["ua"] },
+        { id: "r2", operator: "like", value: "B", groups: ["c"], users: [] },
       ],
     },
     { id: "f2", title: "Other", field: "x", rules: [] },
@@ -32,7 +33,13 @@ describe("access-config-ops", () => {
 
   test("rule operations", () => {
     const config = base();
-    const rule = { id: "r3", operator: "equal" as const, value: "C", groups: [] as string[] };
+    const rule = {
+      id: "r3",
+      operator: "equal" as const,
+      value: "C",
+      groups: [] as string[],
+      users: [] as string[],
+    };
     expect(ops.addRule(config, "f2", rule).rules[1].rules).toEqual([rule]);
 
     const replaced = ops.replaceRuleCondition(config, "f1", "r1", {
@@ -41,6 +48,7 @@ describe("access-config-ops", () => {
       from: "1",
       to: "2",
       groups: [],
+      users: [],
     });
     expect(replaced.rules[0].rules[0]).toEqual({
       id: "r1",
@@ -48,6 +56,7 @@ describe("access-config-ops", () => {
       from: "1",
       to: "2",
       groups: ["a", "b"],
+      users: ["ua"],
     });
 
     expect(ops.removeRule(config, "f1", "r1").rules[0].rules.map((r) => r.id)).toEqual(["r2"]);
@@ -75,5 +84,24 @@ describe("access-config-ops", () => {
     expect(
       ops.removeGlobalGroupsByKeys(config, ["global_0", "global_2"]).fullAccessGroups
     ).toEqual(["g1"]);
+  });
+
+  test("rule user operations", () => {
+    const config = base();
+    expect(ops.addRuleUser(config, "f1", "r2", "ub").rules[0].rules[1].users).toEqual(["ub"]);
+    expect(ops.updateRuleUser(config, "f1", "r1", 0, "ux").rules[0].rules[0].users).toEqual(["ux"]);
+    expect(ops.removeRuleUser(config, "f1", "r1", 0).rules[0].rules[0].users).toEqual([]);
+    const byKeys = ops.removeRuleUsersByKeys(config, "f1", ["user_r1_0"]);
+    expect(byKeys.rules[0].rules[0].users).toEqual([]);
+  });
+
+  test("global user operations", () => {
+    const config = base();
+    expect(ops.addGlobalUser(config, "u2").fullAccessUsers).toEqual(["u0", "u1", "u2"]);
+    expect(ops.updateGlobalUser(config, 1, "x").fullAccessUsers).toEqual(["u0", "x"]);
+    expect(ops.removeGlobalUser(config, 0).fullAccessUsers).toEqual(["u1"]);
+    expect(
+      ops.removeGlobalUsersByKeys(config, ["global_user_0"]).fullAccessUsers
+    ).toEqual(["u1"]);
   });
 });

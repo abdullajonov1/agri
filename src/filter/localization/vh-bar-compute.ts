@@ -9,6 +9,7 @@ import type { ChartFilterFlags } from "../../gis/agri-chart-filter-order";
 import { queryVegetationAvailableDates } from "../../gis/agri-vegetation-data-source";
 import { getVhBarLatestStatusCountsCached } from "../../data/agri-stats-store";
 import { queryStatusCountsSummary } from "../../gis/vegetation/status/status-counts-summary";
+import { regionDisplayNameToSoato } from "../../gis/feature-layer/region-names";
 import { aggregateVhServiceRows, buildEmptyVhBarData } from "./vh-bar-aggregate";
 import type { VHBarData } from "./vh-constants";
 import { errorMessage } from "../../shared/agri-plain-object";
@@ -126,13 +127,22 @@ export async function executeVhBarCompute(
   const rawViloyat = (lockedViloyat ?? viloyat ?? "").toString();
   const effectiveViloyat = deps.normalizeApos(rawViloyat);
   const regionKey = deps.makeRegionDistrictKey(rawViloyat);
-  const regionNum = effectiveViloyat
+  let regionNum = effectiveViloyat
     ? /^\d+$/.test(effectiveViloyat)
       ? Number(effectiveViloyat)
       : regionKey
         ? deps.viloyatToRegion[regionKey]
         : undefined
     : undefined;
+  // Access locks use display names (`Toshkent viloyati`) before Agri_table
+  // mappings finish — fall back to the static SOATO dictionary.
+  if (
+    effectiveViloyat &&
+    (regionNum === undefined || !Number.isFinite(regionNum))
+  ) {
+    const soato = regionDisplayNameToSoato(effectiveViloyat);
+    if (soato && /^\d+$/.test(soato)) regionNum = Number(soato);
+  }
   if (
     effectiveViloyat &&
     (regionNum === undefined || !Number.isFinite(regionNum))

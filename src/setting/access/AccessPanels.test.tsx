@@ -23,39 +23,53 @@ type Ctl = AccessSettingController;
 
 const makeCtl = (over: Partial<Record<keyof Ctl, unknown>> = {}): Ctl =>
   ({
-    config: { fullAccessGroups: [], rules: [field] },
+    config: { fullAccessGroups: [], fullAccessUsers: [], rules: [field] },
     selectedRuleIds: [],
     selectedGroupKeys: [],
+    selectedUserKeys: [],
     groupsInfo: {},
     groupsLoading: false,
+    usersInfo: {},
+    usersLoading: false,
     selectedField: field,
     ruleForm: {},
     formTitle: "T",
     formField: "F",
     formGroup: "G",
+    formUser: "U",
     dialog: null,
     copyGroupId: jest.fn(async () => undefined),
+    copyUsername: jest.fn(async () => undefined),
     toggleRuleSelect: jest.fn(),
     toggleGroupSelect: jest.fn(),
+    toggleUserSelect: jest.fn(),
     openAddGroup: jest.fn(),
+    openAddUser: jest.fn(),
     openEditRule: jest.fn(),
     openEditGroup: jest.fn(),
+    openEditUser: jest.fn(),
     openEditField: jest.fn(),
     openAddRule: jest.fn(),
     deleteSelectedRules: jest.fn(),
     deleteSelectedGroups: jest.fn(),
+    deleteSelectedUsers: jest.fn(),
     setDialog: jest.fn(),
     setFormTitle: jest.fn(),
     setFormField: jest.fn(),
     setFormGroup: jest.fn(),
+    setFormUser: jest.fn(),
     saveField: jest.fn(),
     saveRule: jest.fn(),
     saveGroup: jest.fn(),
+    saveUser: jest.fn(),
     saveGlobalGroup: jest.fn(),
+    saveGlobalUser: jest.fn(),
     deleteField: jest.fn(),
     deleteRule: jest.fn(),
     deleteGroup: jest.fn(),
+    deleteUser: jest.fn(),
     deleteGlobalGroup: jest.fn(),
+    deleteGlobalUser: jest.fn(),
     ...over,
   }) as unknown as Ctl;
 
@@ -65,7 +79,7 @@ describe("AccessFieldPanel", () => {
     expect(screen.getByText("Region")).toBeTruthy();
     expect(screen.getByText("Атрибут: viloyat")).toBeTruthy();
     expect(screen.getByText("viloyat = 'Andijon'")).toBeTruthy();
-    expect(screen.getByText("Группы не добавлены")).toBeTruthy();
+    expect(screen.getByText("Группы и пользователи не добавлены")).toBeTruthy();
   });
 
   test("shows the empty state when the field has no rules", () => {

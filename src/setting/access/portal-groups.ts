@@ -15,7 +15,7 @@ export type EsriRequestFunction = (
         responseType?: string;
         timeout?: number;
     }
-) => Promise<{ data: PortalGroupJson }>;
+) => Promise<{ data: PortalGroupJson & Record<string, unknown> }>;
 
 const fetchGroupUsersCount = async (
     esriRequest: EsriRequestFunction,

@@ -1,5 +1,6 @@
-jest.mock("../gis/feature-layer-data", () => ({
-  withAgriAccessWhere: (where: string): string => where,
+jest.mock("../shared/agri-access-config", () => ({
+  getAccessWhere: jest.fn(() => "1=1"),
+  combineAccessWhere: jest.fn((where: string): string => where),
 }));
 
 import {
@@ -9,7 +10,9 @@ import {
   buildYearLikeClause,
   extractYearDigits,
   joinAndClauses,
+  wrapStatsWhereWithAccess,
 } from "./agri-where-builder";
+import { getAccessWhere, combineAccessWhere } from "../shared/agri-access-config";
 
 describe("agri-where-builder", () => {
   describe("extractYearDigits", () => {
@@ -166,10 +169,49 @@ describe("agri-where-builder", () => {
       ).toBe("yil LIKE '2025%'");
     });
 
+    test("uses lockedViloyat when viloyat is empty", () => {
+      expect(
+        buildIndicatorStatsWhere(
+          { yil: "2025", viloyat: "", lockedViloyat: "Toshkent viloyati" },
+          { excludeZeroField: "maydon" },
+        ),
+      ).toBe(
+        "yil LIKE '2025%' AND viloyat='Toshkent viloyati' AND (maydon > 0)",
+      );
+    });
+
     test("adds a tuman clause when a tuman is selected", () => {
       expect(
         buildIndicatorStatsWhere({ yil: "", tuman: "1703" }),
       ).toBe("district = '1703'");
+    });
+  });
+
+  describe("wrapStatsWhereWithAccess", () => {
+    const mockGet = getAccessWhere as unknown as jest.Mock;
+    const mockCombine = combineAccessWhere as unknown as jest.Mock;
+
+    beforeEach(() => {
+      mockGet.mockReturnValue("1=1");
+      mockCombine.mockImplementation((where: string) => `ACCESS(${where})`);
+    });
+
+    test("denies when access is 1=0", () => {
+      mockGet.mockReturnValue("1=0");
+      expect(wrapStatsWhereWithAccess("yil LIKE '2025%'", false)).toBe("1=0");
+    });
+
+    test("skips region access when geography is already viloyat-locked", () => {
+      mockGet.mockReturnValue("region = 1727");
+      expect(wrapStatsWhereWithAccess("viloyat='Toshkent viloyati'", true)).toBe(
+        "viloyat='Toshkent viloyati'",
+      );
+      expect(mockCombine).not.toHaveBeenCalled();
+    });
+
+    test("applies access when geography is unlocked", () => {
+      mockGet.mockReturnValue("region = 1727");
+      expect(wrapStatsWhereWithAccess("1=1", false)).toBe("ACCESS(1=1)");
     });
   });
 });

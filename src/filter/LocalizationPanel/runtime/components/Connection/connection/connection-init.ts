@@ -6,7 +6,13 @@ import { debugCatch, agriLog } from "../../localization-log";
 import { dispatchMapViewReady, dispatchMapClick } from "../../../../../../gis/agri-data-layer-roles";
 import { MAX_DS_ONLY_RETRIES, DS_ONLY_RETRY_DELAY_MS } from "../../../../../../shared/map-connection-service";
 import { getAppStore, type IMUseDataSource } from "jimu-core";
-import { isAccessConfigured, isAccessDenied, resolveAllowedViloyatsForGroups, lockedViloyat as accessLockedViloyat } from "../../../../../../shared/agri-access-config";
+import {
+  isAccessConfigured,
+  isAccessDenied,
+  resolveAllowedViloyatsForGroups,
+  setAccessRuntimeIdentity,
+  getLockedViloyat,
+} from "../../../../../../shared/agri-access-config";
 import { AGRI_ESRI_REQUEST_TIMEOUT_MS } from "../../../../../../shared/agri-http";
 import { errorMessage } from "../../../../../../shared/agri-plain-object";
 
@@ -312,32 +318,43 @@ export const finalizeConnection = async (
   });
 
   const { username, groups } = await host.getPortalSelf(jimuMapView);
+  const portalGroupIds = groups.map((group) => String(group.id));
   const accessGroups = Array.from(
     getAppStore().getState()?.user?.groups ?? [],
   ).map((group: { id?: unknown; title?: unknown }) => ({
     id: String(group.id),
     title: String(group.title || ""),
   }));
+  // Prefer Portal community/self for per-user rules (app-store username can lag).
+  setAccessRuntimeIdentity({
+    username,
+    groupIds: portalGroupIds.length ? portalGroupIds : accessGroups.map((g) => g.id),
+  });
+
   let allowedViloyats: string[] = [];
   let lockedViloyat: string | null = null;
 
   if (isAccessConfigured()) {
     if (isAccessDenied()) {
       agriLog(
-        "finalizeConnection:failed - access denied by portal groups",
+        "finalizeConnection:failed - access denied by portal user/groups",
+        { username },
       );
       host.setState({
         connectionStatus: "failed",
-        error: "Доступ запрещён для вашей группы пользователей.",
+        error: "Доступ запрещён для вашего пользователя или группы.",
       });
       return;
     }
 
-    allowedViloyats = resolveAllowedViloyatsForGroups(accessGroups).map(
-      (value) => host.normalizeApos(value),
-    );
-    if (accessLockedViloyat) {
-      lockedViloyat = host.normalizeApos(accessLockedViloyat);
+    allowedViloyats = resolveAllowedViloyatsForGroups(
+      accessGroups.length ? accessGroups : groups,
+      undefined,
+      username || "",
+    ).map((value) => host.normalizeApos(value));
+    const accessLock = getLockedViloyat();
+    if (accessLock) {
+      lockedViloyat = host.normalizeApos(accessLock);
     } else if (allowedViloyats.length === 1) {
       lockedViloyat = allowedViloyats[0];
     }
@@ -379,6 +396,8 @@ export const finalizeConnection = async (
       userName: username,
       userGroupIds: groups.map((g) => g.id),
       allowedViloyats,
+      // Lock also selects the region so MapImage / filters open on that layer.
+      viloyat: lockedViloyat || "",
       lockedViloyat,
     },
     async () => {

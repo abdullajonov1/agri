@@ -172,6 +172,7 @@ async function prefetchIndicatorPack(
       tuman: filter.tuman,
       turi: filter.turi,
       turlar: filter.turlar,
+      lockedViloyat: filter.lockedViloyat,
     },
     { includeViloyat: true, excludeZeroField: attributeField },
   );

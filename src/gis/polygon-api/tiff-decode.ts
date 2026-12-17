@@ -10,9 +10,7 @@ import {
   PackbitsDecoder,
   RawDecoder,
   WebImageDecoder,
-  ZstdDecoder,
   lercZstd,
-  zstdInit,
 } from "../../vendor/geotiff-decoders";
 import {
   agriPolygonApiLog,
@@ -55,15 +53,6 @@ addDecoder(
   async () => {
     await initWasm(lercZstd);
     return decoder(LercDecoder);
-  },
-  undefined,
-  false,
-);
-addDecoder(
-  50000,
-  async () => {
-    await initWasm(zstdInit);
-    return decoder(ZstdDecoder);
   },
   undefined,
   false,

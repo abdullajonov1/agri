@@ -5,8 +5,12 @@ jest.mock("jimu-core", () => ({
 import { copyTextToClipboard, resolveAccessImport, type ImportDialogs } from "./access-io";
 import type { AccessConfig, PortalGroupInfo } from "./access-model";
 
-const current: AccessConfig = { fullAccessGroups: [], rules: [] };
-const validJson = JSON.stringify({ fullAccessGroups: ["grp1"], rules: [] });
+const current: AccessConfig = { fullAccessGroups: [], fullAccessUsers: [], rules: [] };
+const validJson = JSON.stringify({
+  fullAccessGroups: ["grp1"],
+  fullAccessUsers: [],
+  rules: [],
+});
 
 type MockDialogs = ImportDialogs & { alert: jest.Mock; confirm: jest.Mock };
 
@@ -34,7 +38,7 @@ describe("resolveAccessImport", () => {
   test("returns the config after the diff is confirmed", () => {
     const dialogs = makeDialogs([true]);
     const result = resolveAccessImport(validJson, current, {}, dialogs);
-    expect(result).toEqual({ fullAccessGroups: ["grp1"], rules: [] });
+    expect(result).toEqual({ fullAccessGroups: ["grp1"], fullAccessUsers: [], rules: [] });
     expect(dialogs.confirm).toHaveBeenCalledTimes(1);
   });
 

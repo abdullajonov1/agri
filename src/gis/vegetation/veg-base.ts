@@ -28,13 +28,45 @@ const VEG_LAYER_ACCESS_FIELDS = [
   "year",
   "px_all",
 ] as const;
+
+/**
+ * Access rules emit unquoted codes for numeric Agri_table columns
+ * (`region = 1727`). Vegetation indices store the same codes as text, so
+ * unquoted comparisons → "Unable to complete operation". Quote them here.
+ */
+export function quoteVegAccessNumericCodes(where: string): string {
+  const text = String(where ?? "");
+  if (!text) return text;
+  const field = "region|district|crop_id|region_id|district_id|soato";
+  return text
+    .replace(
+      new RegExp(`\\b(${field})\\s*=\\s*(-?\\d+(?:\\.\\d+)?)\\b`, "gi"),
+      (_m, name: string, num: string) => `${name} = '${num}'`,
+    )
+    .replace(
+      new RegExp(
+        `\\b(${field})\\s+IN\\s*\\((\\s*-?\\d+(?:\\.\\d+)?(?:\\s*,\\s*-?\\d+(?:\\.\\d+)?)*)\\s*\\)`,
+        "gi",
+      ),
+      (_m, name: string, list: string) => {
+        const quoted = list
+          .split(",")
+          .map((part) => `'${part.trim()}'`)
+          .join(", ");
+        return `${name} IN (${quoted})`;
+      },
+    );
+}
+
 /**
  * Attach client access WHERE when it only references vegetation-schema fields
  * (e.g. `region=1724`). Rules on `viloyat` are skipped here — that field is
  * absent on this table; Localization UI lock (lockedViloyat) scopes those users.
  */
 function withVegAccessWhere(mainWhere: string): string {
-  return combineAccessWhereIfFieldsExist(mainWhere, VEG_LAYER_ACCESS_FIELDS);
+  return quoteVegAccessNumericCodes(
+    combineAccessWhereIfFieldsExist(mainWhere, VEG_LAYER_ACCESS_FIELDS),
+  );
 }
 /**
  * Cache-key suffix for the access WHERE queryVegFeatures applies. Empty when

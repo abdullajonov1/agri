@@ -1,8 +1,14 @@
 import { React } from "jimu-core";
 import { buildAccessRuleWhere } from "../../shared/agri-access-config";
-import { makeGroupKey, type AccessFieldRule, type AccessRule } from "./access-model";
+import {
+    makeGroupKey,
+    makeUserKey,
+    type AccessFieldRule,
+    type AccessRule,
+} from "./access-model";
 import { AccessGroupRow } from "./AccessGroupRow";
-import { SelectedGroupsBar } from "./AccessGlobalPanel";
+import { AccessUserRow } from "./AccessUserRow";
+import { SelectedGroupsBar, SelectedUsersBar } from "./AccessGlobalPanel";
 import type { AccessSettingController } from "./use-access-setting";
 
 interface RuleCardProps {
@@ -13,6 +19,9 @@ interface RuleCardProps {
 
 function AccessRuleCard({ ctl, field, rule }: RuleCardProps) {
     const isSelected = ctl.selectedRuleIds.includes(rule.id);
+    const groups = rule.groups ?? [];
+    const users = rule.users ?? [];
+    const hasMembers = groups.length > 0 || users.length > 0;
 
     return (
         <div className={`ruleCard ${isSelected ? "selectedRule" : ""}`}>
@@ -35,6 +44,9 @@ function AccessRuleCard({ ctl, field, rule }: RuleCardProps) {
                     <button className="smallButton" onClick={() => { ctl.openAddGroup(rule.id); }}>
                         + группа
                     </button>
+                    <button className="smallButton" onClick={() => { ctl.openAddUser(rule.id); }}>
+                        + пользователь
+                    </button>
 
                     <button className="iconButton" onClick={() => { ctl.openEditRule(rule); }}>
                         ✎
@@ -52,31 +64,56 @@ function AccessRuleCard({ ctl, field, rule }: RuleCardProps) {
             </div>
 
             <div className="groupsArea">
-                {rule.groups.length === 0 ? (
-                    <div className="emptyMini">Группы не добавлены</div>
+                {!hasMembers ? (
+                    <div className="emptyMini">Группы и пользователи не добавлены</div>
                 ) : (
-                    rule.groups.map((group, index) => {
-                        const groupKey = makeGroupKey(rule.id, index);
+                    <>
+                        {groups.map((group, index) => {
+                            const groupKey = makeGroupKey(rule.id, index);
 
-                        return (
-                            <AccessGroupRow
-                                key={`${group}_${index}`}
-                                groupId={group}
-                                groupInfo={ctl.groupsInfo[group]}
-                                groupsLoading={ctl.groupsLoading}
-                                onCopyGroupId={ctl.copyGroupId}
-                                isSelected={ctl.selectedGroupKeys.includes(groupKey)}
-                                onToggleSelect={() => { ctl.toggleGroupSelect(groupKey); }}
-                                onEdit={() => { ctl.openEditGroup(rule.id, index, group); }}
-                                onDelete={() =>
-                                    { ctl.setDialog({
-                                        type: "deleteGroup",
-                                        payload: { ruleId: rule.id, groupIndex: index },
-                                    }); }
-                                }
-                            />
-                        );
-                    })
+                            return (
+                                <AccessGroupRow
+                                    key={`group_${group}_${index}`}
+                                    groupId={group}
+                                    groupInfo={ctl.groupsInfo[group]}
+                                    groupsLoading={ctl.groupsLoading}
+                                    onCopyGroupId={ctl.copyGroupId}
+                                    isSelected={ctl.selectedGroupKeys.includes(groupKey)}
+                                    onToggleSelect={() => { ctl.toggleGroupSelect(groupKey); }}
+                                    onEdit={() => { ctl.openEditGroup(rule.id, index, group); }}
+                                    onDelete={() =>
+                                        { ctl.setDialog({
+                                            type: "deleteGroup",
+                                            payload: { ruleId: rule.id, groupIndex: index },
+                                        }); }
+                                    }
+                                />
+                            );
+                        })}
+
+                        {users.map((username, index) => {
+                            const userKey = makeUserKey(rule.id, index);
+
+                            return (
+                                <AccessUserRow
+                                    key={`user_${username}_${index}`}
+                                    username={username}
+                                    userInfo={ctl.usersInfo[username]}
+                                    usersLoading={ctl.usersLoading}
+                                    onCopyUsername={ctl.copyUsername}
+                                    isSelected={ctl.selectedUserKeys.includes(userKey)}
+                                    onToggleSelect={() => { ctl.toggleUserSelect(userKey); }}
+                                    onEdit={() => { ctl.openEditUser(rule.id, index, username); }}
+                                    onDelete={() =>
+                                        { ctl.setDialog({
+                                            type: "deleteUser",
+                                            payload: { ruleId: rule.id, userIndex: index },
+                                        }); }
+                                    }
+                                />
+                            );
+                        })}
+                    </>
                 )}
             </div>
         </div>
@@ -126,6 +163,7 @@ export function AccessFieldPanel({ ctl, field }: FieldPanelProps) {
                 )}
 
                 <SelectedGroupsBar ctl={ctl} />
+                <SelectedUsersBar ctl={ctl} />
 
                 {field.rules.length === 0 ? (
                     <div className="emptyRules">Правила ещё не добавлены</div>

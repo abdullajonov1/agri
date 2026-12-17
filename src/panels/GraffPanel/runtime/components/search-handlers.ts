@@ -5,6 +5,7 @@ import { buildGidvSmartWhere } from "../../../../data/agri-uniqueid-sql";
 import { escapeLikeLiteral } from "../../../../data/agri-sql";
 import { escapeArcGIS } from "../../../../gis/feature-layer-data";
 import { buildYearLikeClause } from "../../../../controller/agri-where-builder";
+import { regionDisplayNameToSoato } from "../../../../gis/feature-layer/region-names";
 import type { RecordData } from "../widget";
 import { graffDebugCatch } from "../graff-log";
 import { arcgisEaseInOut } from "../../../../shared/agri-plain-object";
@@ -99,18 +100,20 @@ export const runAutoSearch = async (host: GraffWidgetHost, termRaw: string) => {
       .toLowerCase()
       .includes("string");
 
-    // Add viloyat regional filter
+    // Add viloyat regional filter (SOATO fallback for access-locked names)
     if (viloyat) {
       const effectiveViloyat = host.normalizeApos(viloyat);
       const vilKey = host.makeRegionDistrictKey(effectiveViloyat);
-      if (hasRegion && /^\d+$/.test(effectiveViloyat)) {
-        clauses.push(
-          isRegionString
-            ? `region = '${escapeArcGIS(effectiveViloyat)}'`
-            : `region = ${Number(effectiveViloyat)}`,
-        );
-      } else if (hasRegion && vilKey && host._viloyatToRegion[vilKey] !== undefined) {
-        const regionNum = host._viloyatToRegion[vilKey];
+      let regionNum: number | undefined;
+      if (/^\d+$/.test(effectiveViloyat)) {
+        regionNum = Number(effectiveViloyat);
+      } else if (vilKey && host._viloyatToRegion?.[vilKey] !== undefined) {
+        regionNum = host._viloyatToRegion[vilKey];
+      } else {
+        const soato = regionDisplayNameToSoato(effectiveViloyat);
+        if (soato && /^\d+$/.test(soato)) regionNum = Number(soato);
+      }
+      if (hasRegion && regionNum != null && Number.isFinite(regionNum)) {
         clauses.push(
           isRegionString
             ? `region = '${escapeArcGIS(String(regionNum))}'`

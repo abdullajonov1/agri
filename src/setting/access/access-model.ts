@@ -15,6 +15,13 @@ export type PortalGroupInfo = {
     isUnavailable?: boolean;
 };
 
+export type PortalUserInfo = {
+    username: string;
+    fullName: string;
+    email: string | null;
+    isUnavailable?: boolean;
+};
+
 export type DialogType =
     | "addField"
     | "editField"
@@ -27,12 +34,19 @@ export type DialogType =
     | "deleteGroup"
     | "addGlobalGroup"
     | "editGlobalGroup"
-    | "deleteGlobalGroup";
+    | "deleteGlobalGroup"
+    | "addUser"
+    | "editUser"
+    | "deleteUser"
+    | "addGlobalUser"
+    | "editGlobalUser"
+    | "deleteGlobalUser";
 
 export interface DialogPayload {
     fieldId?: string;
     ruleId?: string;
     groupIndex?: number;
+    userIndex?: number;
 }
 
 export type DialogState = null | {
@@ -57,6 +71,7 @@ export const makeId = (): string => {
 
 export const defaultAccessConfig: AccessConfig = {
     fullAccessGroups: [],
+    fullAccessUsers: [],
     rules: [],
 };
 
@@ -88,6 +103,7 @@ const normalizeLoadedRule = (raw: unknown): AccessRule => {
         to: rule.to as string,
         values: toStringList(rule.values),
         groups: toStringList(rule.groups),
+        users: toStringList(rule.users),
     };
 };
 
@@ -107,6 +123,7 @@ export const normalizeLoadedConfig = (data: unknown): AccessConfig => {
     const source = data as LooseRecord | null | undefined;
     return {
         fullAccessGroups: toStringList(source?.fullAccessGroups),
+        fullAccessUsers: toStringList(source?.fullAccessUsers),
         rules: Array.isArray(source?.rules)
             ? source.rules.map(normalizeLoadedField)
             : [],
@@ -140,6 +157,17 @@ export const getConfigGroupIds = (config: AccessConfig): string[] => {
     return Array.from(new Set(groupIds)).sort();
 };
 
+export const getConfigUserIds = (config: AccessConfig): string[] => {
+    const userIds = [
+        ...config.fullAccessUsers,
+        ...config.rules.flatMap((field) =>
+            field.rules.flatMap((rule) => rule.users)
+        ),
+    ];
+
+    return Array.from(new Set(userIds)).sort();
+};
+
 export const makeGroupKey = (ruleId: string, index: number): string => {
     return `${ruleId}_${index}`;
 };
@@ -148,7 +176,15 @@ export const makeGlobalGroupKey = (index: number): string => {
     return `global_${index}`;
 };
 
-/** Builds a new rule (fresh id, no groups) from form values, or null when incomplete. */
+export const makeUserKey = (ruleId: string, index: number): string => {
+    return `user_${ruleId}_${index}`;
+};
+
+export const makeGlobalUserKey = (index: number): string => {
+    return `global_user_${index}`;
+};
+
+/** Builds a new rule (fresh id, no groups/users) from form values, or null when incomplete. */
 export const buildRuleFromForm = (form: RuleFormValues): AccessRule | null => {
     if (form.operator === "equal") {
         if (!form.value.trim()) return null;
@@ -158,6 +194,7 @@ export const buildRuleFromForm = (form: RuleFormValues): AccessRule | null => {
             operator: "equal",
             value: form.value.trim(),
             groups: [],
+            users: [],
         };
     }
 
@@ -170,6 +207,7 @@ export const buildRuleFromForm = (form: RuleFormValues): AccessRule | null => {
             from: form.from.trim(),
             to: form.to.trim(),
             groups: [],
+            users: [],
         };
     }
 
@@ -183,6 +221,7 @@ export const buildRuleFromForm = (form: RuleFormValues): AccessRule | null => {
             operator: "include",
             values: cleanValues,
             groups: [],
+            users: [],
         };
     }
 
@@ -194,6 +233,7 @@ export const buildRuleFromForm = (form: RuleFormValues): AccessRule | null => {
             operator: "like",
             value: form.value.trim(),
             groups: [],
+            users: [],
         };
     }
 

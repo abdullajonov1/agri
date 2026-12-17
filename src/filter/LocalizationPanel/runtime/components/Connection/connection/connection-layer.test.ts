@@ -340,12 +340,19 @@ describe("runInitialDataLoad", () => {
     expect(p2).toBe(p1);
     await p1;
     expect(h.buildLayerViloyatIndex).toHaveBeenCalledTimes(1);
+    expect(h.applyMapFiltersOptimized).toHaveBeenCalledWith({ mode: "home", reason: "other" });
     expect(h.warmYearRegionMapImages).toHaveBeenCalled();
     expect(h._readyFired).toBe(true);
     expect(h.initializationTimer).toBeNull();
     expect(h.broadcastFilterState).toHaveBeenCalledTimes(1);
     expect(h._initialDataLoadPromise).toBeNull();
     expect(getAgriVegetationIndicesLayer).toHaveBeenCalled();
+  });
+
+  it("zooms to the locked region on initial load", async () => {
+    const h = loadHost({ state: { connectionStatus: "connected", lockedViloyat: "Toshkent viloyati" } });
+    await runInitialDataLoad(h);
+    expect(h.applyMapFiltersOptimized).toHaveBeenCalledWith({ mode: "selection", reason: "region" });
   });
 
   it("stops after the parallel loads when unmounted meanwhile", async () => {
@@ -394,7 +401,26 @@ describe("getUniqueValues / flDistinctFromLayer / fetchFilterOptions", () => {
     expect(h.state.viloyat).toBe("");
     expect(h.state.tuman).toBe("");
     expect(h.state.vh).toBe("");
+    expect(h.state.lockedViloyat).toBeNull();
     expect(h.state.loadingFilters).toBe(false);
+  });
+
+  it("fetchFilterOptions keeps an access-locked viloyat selected", async () => {
+    const h = makeFakeHost({
+      getUniqueValues: jest.fn(() => Promise.resolve(["2025", "2026"])),
+      state: {
+        connectionStatus: "connected",
+        viloyat: "Toshkent viloyati",
+        lockedViloyat: "Toshkent viloyati",
+        tuman: "Zangiota",
+        yil: "",
+      },
+    });
+    await fetchFilterOptions(h);
+    expect(h.state.yil).toBe("2026");
+    expect(h.state.lockedViloyat).toBe("Toshkent viloyati");
+    expect(h.state.viloyat).toBe("Toshkent viloyati");
+    expect(h.state.tuman).toBe("");
   });
 
   it("fetchFilterOptions collapses year spellings from different layers into one option", async () => {

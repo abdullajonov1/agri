@@ -16,7 +16,8 @@ jest.mock("../../../../../../shared/agri-access-config", () => ({
   isAccessConfigured: jest.fn(),
   isAccessDenied: jest.fn(),
   resolveAllowedViloyatsForGroups: jest.fn(),
-  lockedViloyat: "",
+  setAccessRuntimeIdentity: jest.fn(),
+  getLockedViloyat: jest.fn(() => ""),
 }));
 jest.mock("../../../../../../shared/agri-http", () => ({ AGRI_ESRI_REQUEST_TIMEOUT_MS: 1000 }));
 jest.mock("../../localization-log", () => ({ agriLog: jest.fn(), debugCatch: jest.fn() }));
@@ -42,7 +43,6 @@ import {
 } from "./connection-init";
 
 const m = (fn: unknown): jest.Mock => fn as jest.Mock;
-const accessMock = access as unknown as { lockedViloyat: string };
 const flush = async (): Promise<void> => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); };
 const asView = (o: object): JimuMapView => o as unknown as JimuMapView;
 const layer = (o: object = {}): __esri.FeatureLayer => ({ title: "L", ...o }) as unknown as __esri.FeatureLayer;
@@ -50,7 +50,7 @@ const layer = (o: object = {}): __esri.FeatureLayer => ({ title: "L", ...o }) as
 beforeEach(() => {
   jest.resetAllMocks();
   m(getAgriServiceUrls).mockReturnValue({ portalUrl: "https://portal.example" });
-  accessMock.lockedViloyat = "";
+  m(access.getLockedViloyat).mockReturnValue("");
 });
 
 describe("getPortalSelf", () => {
@@ -422,20 +422,27 @@ describe("finalizeConnection", () => {
     m(access.resolveAllowedViloyatsForGroups).mockReturnValue(["andijon"]);
     const h = mk();
     await finalizeConnection(h, [layer()], null);
+    expect(m(access.setAccessRuntimeIdentity)).toHaveBeenCalledWith({
+      username: "bob",
+      groupIds: ["g1"],
+    });
     expect(m(access.resolveAllowedViloyatsForGroups).mock.calls[0][0]).toEqual([{ id: "7", title: "Grp" }]);
+    expect(m(access.resolveAllowedViloyatsForGroups).mock.calls[0][2]).toBe("bob");
     expect(h.state.allowedViloyats).toEqual(["ANDIJON"]);
     expect(h.state.lockedViloyat).toBe("ANDIJON");
+    expect(h.state.viloyat).toBe("ANDIJON");
   });
 
   it("prefers an explicitly locked viloyat from access config", async () => {
     groupsState([{ id: "7" }]);
-    accessMock.lockedViloyat = "toshkent";
+    m(access.getLockedViloyat).mockReturnValue("toshkent");
     m(access.isAccessConfigured).mockReturnValue(true);
     m(access.isAccessDenied).mockReturnValue(false);
     m(access.resolveAllowedViloyatsForGroups).mockReturnValue(["a", "b"]);
     const h = mk();
     await finalizeConnection(h, [layer()], null);
     expect(h.state.lockedViloyat).toBe("TOSHKENT");
+    expect(h.state.viloyat).toBe("TOSHKENT");
   });
 
   it("survives layers whose definitionExpression cannot be set", async () => {

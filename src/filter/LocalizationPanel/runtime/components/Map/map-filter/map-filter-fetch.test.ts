@@ -60,11 +60,25 @@ describe("fetchDataWithCurrentState", () => {
       buildWhereForLayer: jest.fn(() => "a=1"),
       setMapNoData: jest.fn(),
       getEffectiveViloyat: jest.fn(() => "Andijon"),
+      _lastShownRegionYearLayers: [],
       state: { connectionStatus: "connected", featureLayer: layer() },
     });
     await fetchDataWithCurrentState(h);
     expect(h.state.totalRecordCount).toBe(0);
     expect(h.setMapNoData).toHaveBeenCalledWith(true, "data");
+  });
+
+  it("does not flag no-data when a region-year MapImage is already shown", async () => {
+    countMock.mockResolvedValue(0);
+    const h = makeFakeHost({
+      buildWhereForLayer: jest.fn(() => "a=1"),
+      setMapNoData: jest.fn(),
+      getEffectiveViloyat: jest.fn(() => "Toshkent viloyati"),
+      _lastShownRegionYearLayers: [{ layer: {} }],
+      state: { connectionStatus: "connected", featureLayer: layer() },
+    });
+    await fetchDataWithCurrentState(h);
+    expect(h.setMapNoData).toHaveBeenCalledWith(false, "data");
   });
 
   it("uses vegetation no-data when VH ids are empty", async () => {

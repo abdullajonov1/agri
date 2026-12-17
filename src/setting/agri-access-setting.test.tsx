@@ -8,6 +8,9 @@ jest.mock("./agri-access-setting.css", () => ({}), { virtual: true });
 jest.mock("./access/use-portal-groups", () => ({
   usePortalGroups: () => ({ groupsInfo: {}, groupsLoading: false }),
 }));
+jest.mock("./access/use-portal-users", () => ({
+  usePortalUsers: () => ({ usersInfo: {}, usersLoading: false }),
+}));
 
 function immutable<T>(value: T): T {
   return (Immutable as unknown as (input: T) => T)(value);

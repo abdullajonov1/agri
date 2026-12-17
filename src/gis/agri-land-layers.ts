@@ -9,7 +9,10 @@ import { bindMasterFilter } from "../data/agri-filter-bus";
 import { buildTumanEqualsSql, eqAposSmart, normalizeApos } from "../data/agri-sql";
 import { buildYearLikeClause, joinAndClauses } from "../controller/agri-where-builder";
 import { panelEventDetail } from "../panels/panel-filter-detail";
-import { combineAccessWhereIfFieldsExist } from "../shared/agri-access-config";
+import {
+  combineAccessWhereIfFieldsExist,
+  getAccessWhere,
+} from "../shared/agri-access-config";
 import { getAgriReserveLandUrl } from "./agri-reserve-land-data-source";
 import { getAgriUnusedLandUrl } from "./agri-unused-land-data-source";
 import type { AgriLandOverlay } from "../store/agri-land-overlay-store";
@@ -89,8 +92,15 @@ export function buildLandLayerWhere(layer: LandLayerFields, scope: AgriLandScope
     const clause = landTumanClause(layer, scope.tuman);
     if (clause) clauses.push(clause);
   }
+  const base = joinAndClauses(clauses, "1=1");
+  // Access `region = 1727` must not AND onto reserve/unused layers that only
+  // have `viloyat` — UI lock already scopes those users.
+  const geographyLocked = Boolean(String(scope.lockedViloyat || "").trim());
+  if (geographyLocked) {
+    return getAccessWhere() === "1=0" ? "1=0" : base;
+  }
   return combineAccessWhereIfFieldsExist(
-    joinAndClauses(clauses, "1=1"),
+    base,
     (layer.fields || []).map((field) => String(field?.name || "")),
   );
 }

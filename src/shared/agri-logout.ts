@@ -1,10 +1,49 @@
 import {
+  appActions,
   getAppStore,
   loadArcGISJSAPIModules,
   SessionManager,
+  type IMState,
 } from "jimu-core";
 import { getAgriServiceUrls } from "./agri-service-urls";
 import { clearAgriPersistentCache } from "../data/agri-persistent-cache";
+
+/**
+ * Logout flow mirrors the Geomodul `LogoutHandler`:
+ *   local cleanup -> (optional external SSO IdP logout) -> Portal OAuth signout
+ *   -> app page.
+ */
+export interface AgriLogoutOptions {
+  /**
+   * External IdP (OneID / SAML / OIDC) logout URL so SSO asks for credentials
+   * again after sign-out.
+   * If it contains `{redirect_uri}` the redirects are chained:
+   * IdP logout -> Portal signout -> app page.
+   * Otherwise the IdP logout is opened in a popup (fallback: hidden iframe),
+   * followed by the Portal signout.
+   */
+  ssoLogoutUrl?: string;
+  /** Overridable navigation (tests). Defaults to top-or-self `location.assign`. */
+  navigate?: (url: string) => void;
+}
+
+const REDIRECT_PLACEHOLDER = /\{redirect_uri\}/i;
+const REDIRECT_PLACEHOLDER_ALL = /\{redirect_uri\}/gi;
+/** How long to wait for the IdP session to close in the popup. */
+const IDP_POPUP_WAIT_MS = 1500;
+
+type JimuConfigLike = {
+  portalUrl?: string;
+  signInPageUrl?: string;
+  isDevEdition?: boolean;
+  isInPortal?: boolean;
+  mountPath?: string;
+};
+
+function readJimuConfig(): JimuConfigLike {
+  return ((window as Window & { jimuConfig?: unknown }).jimuConfig ||
+    {}) as JimuConfigLike;
+}
 
 function trimPortalRestSuffix(url: string): string {
   return String(url || "")
@@ -12,26 +51,36 @@ function trimPortalRestSuffix(url: string): string {
     .replace(/\/$/, "");
 }
 
-/** `window.jimuConfig` is typed by jimu-core without `portalUrl`; read it only when present. */
-function readJimuConfigPortalUrl(): unknown {
-  const config: object | undefined = (window as Window & { jimuConfig?: object }).jimuConfig;
-  if (!config || !("portalUrl" in config)) return "";
-  return config.portalUrl || "";
+function getMainSession(): { portal?: unknown; clientId?: string } | null {
+  try {
+    return (
+      (SessionManager.getInstance().getMainSession() as unknown as {
+        portal?: unknown;
+        clientId?: string;
+      } | null) || null
+    );
+  } catch {
+    return null;
+  }
 }
 
-function getPortalBaseUrlLogout(): string {
+function getClientId(): string {
+  const fromSession = getMainSession()?.clientId;
+  if (fromSession) return fromSession;
   try {
-    const mainSession = SessionManager.getInstance().getMainSession() as {
-      portal?: { toString?: () => string };
-    };
-    const portal = mainSession?.portal?.toString?.() || "";
-    if (portal) return trimPortalRestSuffix(portal);
+    const state = getAppStore().getState() as IMState & { clientId?: string };
+    return state?.clientId || "";
   } catch {
-    /* ignore */
+    return "";
   }
+}
+
+function getPortalBaseUrl(): string {
+  const portal = String(getMainSession()?.portal ?? "");
+  if (portal) return trimPortalRestSuffix(portal);
 
   try {
-    const state = getAppStore().getState() as {
+    const state = getAppStore().getState() as IMState & {
       portalUrl?: string;
       appConfig?: { portalUrl?: string };
     };
@@ -41,121 +90,57 @@ function getPortalBaseUrlLogout(): string {
     /* ignore */
   }
 
-  const fromConfig = readJimuConfigPortalUrl();
+  const fromConfig = readJimuConfig().portalUrl || "";
   if (fromConfig) return trimPortalRestSuffix(String(fromConfig));
 
-  return getAgriServiceUrls().portalUrl.replace(/\/$/, "");
+  return trimPortalRestSuffix(getAgriServiceUrls().portalUrl);
 }
 
-function getPortalOriginLogout(): string {
-  return getAgriServiceUrls().portalOrigin.replace(/\/$/, "");
-}
-
-function getOAuthClientIdLogout(): string {
-  try {
-    const state = getAppStore().getState() as { clientId?: string };
-    if (state?.clientId && String(state.clientId).trim()) {
-      return String(state.clientId).trim();
-    }
-  } catch {
-    /* ignore */
+/** Where to return after Portal signout (same as ExB SessionManager.signOut). */
+function getAfterSignOutUrl(): string {
+  const jimuConfig = readJimuConfig();
+  const loc = window.location;
+  if (jimuConfig.signInPageUrl) return String(jimuConfig.signInPageUrl);
+  if (jimuConfig.isDevEdition) {
+    return `${loc.protocol}//${loc.host}${jimuConfig.mountPath || "/"}page/set-portalurl`;
   }
-  return "experienceBuilder";
-}
-
-function stripCookiesSgm(): void {
-  const expires = "Thu, 01 Jan 1970 00:00:00 GMT";
-  const domains = ["sgm.uzspace.uz", ".sgm.uzspace.uz", ".uzspace.uz"];
-
-  try {
-    document.cookie.split(";").forEach((cookie) => {
-      const [name] = cookie.trim().split("=");
-      if (!name) return;
-
-      document.cookie = `${name}=;expires=${expires};path=/`;
-      domains.forEach((domain) => {
-        document.cookie = `${name}=;expires=${expires};path=/;domain=${domain}`;
-      });
-    });
-  } catch {
-    /* ignore */
+  if (jimuConfig.isInPortal) {
+    // without hash / token params
+    return `${loc.origin}${loc.pathname}${loc.search}`;
   }
+  return `${loc.protocol}//${loc.host}/page/landing`;
 }
 
-function buildSgmPortalExperienceReauthorizeUrl(opts?: {
-  forceLogin?: boolean;
-}): string {
-  let fromRaw = "";
-  try {
-    fromRaw = window.top?.location?.href?.split("#")[0] || "";
-  } catch {
-    fromRaw = "";
-  }
-  if (!fromRaw) {
-    fromRaw = window.location.href.split("#")[0];
-  }
-
-  const portalOrigin = getPortalOriginLogout();
-  const portalUrl = getAgriServiceUrls().portalUrl.replace(/\/$/, "");
-  const clientId = getOAuthClientIdLogout();
-  const innerUrl = new URL(
-    `${portalOrigin}/portal/apps/experiencebuilder/jimu-core/oauth-callback.html`,
-  );
-  innerUrl.searchParams.set("clientId", clientId);
-  innerUrl.searchParams.set(
-    "portal",
-    `${portalUrl}/sharing/rest/`,
-  );
-  innerUrl.searchParams.set("popup", "false");
-  innerUrl.searchParams.set("isInPortal", "true");
-  innerUrl.searchParams.set("isDevEdition", "false");
-  innerUrl.searchParams.set("isOutOfExb", "false");
-  innerUrl.searchParams.set("mountPath", "/portal/apps/experiencebuilder/");
-  innerUrl.searchParams.set("fromUrl", fromRaw);
-
-  const authorizeUrl = new URL(
-    `${portalUrl}/sharing/rest/oauth2/authorize`,
-  );
-  authorizeUrl.searchParams.set("client_id", clientId);
-  authorizeUrl.searchParams.set("response_type", "token");
-  authorizeUrl.searchParams.set("expiration", "20160");
-  authorizeUrl.searchParams.set("redirect_uri", innerUrl.toString());
-  authorizeUrl.searchParams.set("state", "experienceBuilder");
-  authorizeUrl.searchParams.set("locale", "");
-  authorizeUrl.searchParams.set("showSignupOption", "true");
-  authorizeUrl.searchParams.set("signupType", "esri");
-  authorizeUrl.searchParams.set(
-    "force_login",
-    opts?.forceLogin ? "true" : "false",
-  );
-
-  return authorizeUrl.href;
+function buildPortalSignOutUrl(): string {
+  const portalUrl = getPortalBaseUrl();
+  const clientId = getClientId();
+  const redirectUri = encodeURIComponent(getAfterSignOutUrl());
+  return clientId
+    ? `${portalUrl}/sharing/rest/oauth2/signout?client_id=${encodeURIComponent(clientId)}&redirect_uri=${redirectUri}`
+    : `${portalUrl}/sharing/rest/oauth2/signout?redirect_uri=${redirectUri}`;
 }
 
-function buildPortalOAuthSignOutUrl(redirectAfterSignOut: string): string {
-  const base = getPortalBaseUrlLogout();
-  const clientId = getOAuthClientIdLogout();
-  return `${base}/sharing/rest/oauth2/signout?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectAfterSignOut)}`;
-}
-
-function replaceTopOrSelf(url: string): void {
-  try {
-    const topWin = window.top;
-    if (topWin && topWin !== window) {
-      topWin.location.replace(url);
-      return;
-    }
-  } catch {
-    /* cross-origin top */
-  }
-  window.location.replace(url);
-}
-
-export async function logoutFromAccount(
-  navigate: (url: string) => void = replaceTopOrSelf,
-): Promise<void> {
+/** Remove every local trace of the session (ExB, ArcGIS JS API, rest-js). */
+async function clearLocalAuth(): Promise<string[]> {
   const failures: string[] = [];
+  const sm = SessionManager.getInstance() as unknown as {
+    clearSessions?: () => void;
+    removeAuthInfo?: () => void;
+    arcgisJSIM?: { destroyCredentials?: () => void };
+  };
 
+  try {
+    getAppStore().dispatch(appActions.userSignOut());
+  } catch {
+    failures.push("appActions.userSignOut");
+  }
+  try {
+    sm.clearSessions?.();
+    sm.removeAuthInfo?.();
+    sm.arcgisJSIM?.destroyCredentials?.();
+  } catch {
+    failures.push("SessionManager.clear");
+  }
   try {
     const [IdentityManager] = await loadArcGISJSAPIModules([
       "esri/identity/IdentityManager",
@@ -165,54 +150,99 @@ export async function logoutFromAccount(
     failures.push("IdentityManager.destroyCredentials");
   }
 
-  try {
-    localStorage.removeItem("exb_auth");
-    localStorage.removeItem("authToken");
-    localStorage.removeItem("token");
-    localStorage.removeItem("esriJSAPIOAuthData");
-    localStorage.removeItem("arcgis_auth_origin");
-  } catch {
-    failures.push("localStorage.removeItem");
-  }
-
+  const authKeyRe = /(esri|arcgis|oauth|token|credential|session|auth|oneid|sso)/i;
   try {
     sessionStorage.clear();
   } catch {
     failures.push("sessionStorage.clear");
   }
-
   try {
-    SessionManager.getInstance().signOut();
-  } catch {
-    failures.push("SessionManager.signOut");
-  }
-
-  try {
-    const extra: string[] = [];
+    const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (!k) continue;
-      if (/^(esri\.|arcgis|credential\.)/i.test(k)) {
-        extra.push(k);
-      }
+      if (k && authKeyRe.test(k)) keys.push(k);
     }
-    extra.forEach((k) => { localStorage.removeItem(k); });
+    keys.forEach((k) => { localStorage.removeItem(k); });
   } catch {
-    failures.push("localStorage.esriSweep");
+    failures.push("localStorage.removeItem");
   }
-
   try {
     clearAgriPersistentCache();
   } catch {
     failures.push("localStorage.agriStatsCache");
   }
 
+  // Cookies readable from JS on our domain (esri_auth etc.)
   try {
-    stripCookiesSgm();
+    const host = window.location.hostname;
+    const domains = ["", host, `.${host}`, `.${host.split(".").slice(-2).join(".")}`];
+    document.cookie.split(";").forEach((c) => {
+      const name = c.split("=")[0]?.trim();
+      if (!name || !authKeyRe.test(name)) return;
+      domains.forEach((d) => {
+        const domainPart = d ? `; domain=${d}` : "";
+        document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${domainPart}`;
+      });
+    });
   } catch {
-    failures.push("stripCookies");
+    failures.push("cookies");
   }
 
+  return failures;
+}
+
+/** Close the IdP session without leaving the page (popup; fallback hidden iframe). */
+function logoutIdpInBackground(url: string): Promise<void> {
+  return new Promise((resolve) => {
+    let popup: Window | null = null;
+    try {
+      popup = window.open(url, "sgm_sso_logout", "width=480,height=520,noopener=no");
+    } catch {
+      popup = null;
+    }
+
+    let iframe: HTMLIFrameElement | null = null;
+    if (!popup) {
+      try {
+        iframe = document.createElement("iframe");
+        iframe.style.display = "none";
+        iframe.src = url;
+        document.body.appendChild(iframe);
+      } catch {
+        iframe = null;
+      }
+    }
+
+    window.setTimeout(() => {
+      try { popup?.close(); } catch { /* ignore */ }
+      try { iframe?.remove(); } catch { /* ignore */ }
+      resolve();
+    }, IDP_POPUP_WAIT_MS);
+  });
+}
+
+function assignTopOrSelf(url: string): void {
+  try {
+    const topWin = window.top;
+    if (topWin && topWin !== window) {
+      topWin.location.assign(url);
+      return;
+    }
+  } catch {
+    /* cross-origin top */
+  }
+  window.location.assign(url);
+}
+
+export async function logoutFromAccount(
+  options: AgriLogoutOptions = {},
+): Promise<void> {
+  const navigate = options.navigate ?? assignTopOrSelf;
+  // Build URLs BEFORE clearing the session - portal/clientId may vanish after.
+  const portalSignOutUrl = buildPortalSignOutUrl();
+  const ssoLogoutUrl = String(options.ssoLogoutUrl || "").trim();
+
+  const failures = await clearLocalAuth();
   if (failures.length) {
     try {
       // eslint-disable-next-line no-console
@@ -225,10 +255,21 @@ export async function logoutFromAccount(
     }
   }
 
-  // Portal OAuth sign-out is the authoritative session kill even if local
-  // cleanup partially failed (private browsing / storage throws).
-  const afterSignOut = buildSgmPortalExperienceReauthorizeUrl({
-    forceLogin: true,
-  });
-  navigate(buildPortalOAuthSignOutUrl(afterSignOut));
+  if (!ssoLogoutUrl) {
+    navigate(portalSignOutUrl);
+    return;
+  }
+
+  if (REDIRECT_PLACEHOLDER.test(ssoLogoutUrl)) {
+    navigate(
+      ssoLogoutUrl.replace(
+        REDIRECT_PLACEHOLDER_ALL,
+        encodeURIComponent(portalSignOutUrl),
+      ),
+    );
+    return;
+  }
+
+  await logoutIdpInBackground(ssoLogoutUrl);
+  navigate(portalSignOutUrl);
 }

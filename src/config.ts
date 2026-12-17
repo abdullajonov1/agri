@@ -41,6 +41,8 @@ export interface AccessRule {
   to?: string;
   values?: string[];
   groups: string[];
+  /** Portal usernames with access to this rule (in addition to groups). */
+  users: string[];
 }
 
 export interface AccessFieldRule {
@@ -52,6 +54,8 @@ export interface AccessFieldRule {
 
 export interface AccessConfig {
   fullAccessGroups: string[];
+  /** Portal usernames with unrestricted (1=1) access. */
+  fullAccessUsers: string[];
   rules: AccessFieldRule[];
 }
 
@@ -79,6 +83,11 @@ export interface Config {
   accessConfig?: AccessConfig;
   /** Optional overrides for hardcoded ArcGIS / REST endpoints. */
   serviceUrls?: AgriServiceUrlsConfig;
+  /**
+   * External SSO IdP (OneID / SAML / OIDC) logout URL. May contain
+   * `{redirect_uri}` to chain IdP logout -> Portal signout -> app.
+   */
+  ssoLogoutUrl?: string;
 }
 
 export type IMConfig = ImmutableObject<Config>;

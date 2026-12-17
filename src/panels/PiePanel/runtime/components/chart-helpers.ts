@@ -156,8 +156,6 @@ export function buildWhereClauseForDS(host: PieWidgetHost, opts: {
     } = {}): string {
   const includeCategory = opts.includeCategory !== false;
   const includeViloyat = opts.includeViloyat !== false;
-  // Match Agro_widgetV1: scope by selected viloyat (not lockedViloyat)
-  // when includeViloyat is on; layer routing handles region layers.
   const { yil, viloyat, tuman, turi, lockedViloyat, turlar, farmerInn } =
     host.state;
   // Pie selection keys are crop_id; SQL still filters the `turi` text field.
@@ -169,10 +167,13 @@ export function buildWhereClauseForDS(host: PieWidgetHost, opts: {
         : [],
   );
 
+  // Access lock wins — same as Localization getEffectiveViloyat.
+  const scopeViloyat = String(lockedViloyat || viloyat || "").trim();
+
   return buildPieStatsWhere(
     {
       yil: yil || "",
-      viloyat: viloyat || "",
+      viloyat: scopeViloyat,
       tuman: tuman || "",
       turi: turiNames.length === 1 ? turiNames[0] : "",
       turlar: turiNames,
@@ -205,19 +206,29 @@ export function normalizeName(host: PieWidgetHost, s: string): string {
 
 export async function ensureCropIdMaps(host: PieWidgetHost): Promise<void> {
   if (host._cropMapsReady) return;
-  const rows = await queryAgriTuriCropMappings();
-  const cropIdToTuri: Record<string, string> = {};
-  const turiToCropId: Record<string, string> = {};
-  for (const row of rows) {
-    const id = String(row.cropId || "").trim();
-    const turi = String(row.turi || "").trim();
-    if (!id || !turi) continue;
-    if (!cropIdToTuri[id]) cropIdToTuri[id] = turi;
-    const turiKey = getTuriCropLookupKey(turi);
-    if (turiKey && !turiToCropId[turiKey]) turiToCropId[turiKey] = id;
+  try {
+    const rows = await queryAgriTuriCropMappings();
+    const cropIdToTuri: Record<string, string> = {};
+    const turiToCropId: Record<string, string> = {};
+    for (const row of rows) {
+      const id = String(row.cropId || "").trim();
+      const turi = String(row.turi || "").trim();
+      if (!id || !turi) continue;
+      if (!cropIdToTuri[id]) cropIdToTuri[id] = turi;
+      const turiKey = getTuriCropLookupKey(turi);
+      if (turiKey && !turiToCropId[turiKey]) turiToCropId[turiKey] = id;
+    }
+    host._cropIdToTuri = cropIdToTuri;
+    host._turiToCropId = turiToCropId;
+  } catch (error) {
+    // Access/mapping failures must not block Ekin turi forever — pie can
+    // still aggregate by crop_id and fall back to id labels.
+    agroV5Log(
+      "pie:crop-maps-failed",
+      { error: errorMessage(error) },
+      "vh",
+    );
   }
-  host._cropIdToTuri = cropIdToTuri;
-  host._turiToCropId = turiToCropId;
   host._cropMapsReady = true;
 }
 

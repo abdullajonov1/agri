@@ -3,7 +3,10 @@ jest.mock("../../../../../gis/agri-table-data-source", () => ({
     ids.length ? `uniqueid IN ('${ids.join("','")}')` : "1=0",
 }));
 jest.mock("../../../../../gis/feature-layer-data", () => ({
-  withAgriAccessWhere: (where: string): string => where,
+  withAgriAccessWhere: (where: string): string => `ACCESS(${where})`,
+}));
+jest.mock("../../../../../shared/agri-access-config", () => ({
+  getAccessWhere: jest.fn(() => "region = 1727"),
 }));
 jest.mock("../localization-log", () => ({
   agriLog: (): void => undefined,
@@ -132,7 +135,9 @@ describe("where-builders", () => {
   });
 
   test("buildWhereClause republic mode without viloyat filter", () => {
-    expect(buildWhereClause(makeHost(), true, true, false)).toBe("yil LIKE '2025%'");
+    expect(buildWhereClause(makeHost(), true, true, false)).toBe(
+      "ACCESS(yil LIKE '2025%')",
+    );
     expect(buildWhereClause(makeHost())).toBe("1=0");
   });
 
@@ -145,12 +150,22 @@ describe("where-builders", () => {
       selectedFarmerInn: "12'3",
     });
     expect(buildWhereClause(host, true, true, true, {} as __esri.FeatureLayer)).toBe(
-      "yil = 2025 AND region = '3' AND district = '301' AND UPPER(f_inn)=UPPER('12''3') AND (UNIQUEID='u1' OR UNIQUEID='{u1}')",
+      "ACCESS(yil = 2025 AND region = '3' AND district = '301' AND UPPER(f_inn)=UPPER('12''3') AND (UNIQUEID='u1' OR UNIQUEID='{u1}'))",
     );
+  });
+
+  test("buildWhereClause skips access AND when geography is access-locked", () => {
+    const host = makeHost({
+      viloyat: "Toshkent viloyati",
+      lockedViloyat: "Toshkent viloyati",
+    });
+    expect(buildWhereClause(host, true, true, false)).toBe("yil LIKE '2025%'");
   });
 
   test("buildNdviSpatialWhere delegates to host.buildWhereClause without VH", () => {
     const host = makeHost({ viloyat: "Buxoro" });
-    expect(buildNdviSpatialWhere(host)).toBe("yil LIKE '2025%' AND region = '3'");
+    expect(buildNdviSpatialWhere(host)).toBe(
+      "ACCESS(yil LIKE '2025%' AND region = '3')",
+    );
   });
 });

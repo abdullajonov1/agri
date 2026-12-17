@@ -1,5 +1,6 @@
 import { getAppStore } from "jimu-core";
 import { escapeArcGIS, normalizeAposKey, sanitizeLikeInput } from "../data/agri-sql";
+import { regionSoatoToDisplayName } from "../gis/feature-layer/region-names";
 import { isPlainRecord, toPlainRecord } from "./agri-plain-object";
 
 /**
@@ -20,6 +21,8 @@ export interface AccessRule {
   to?: string;
   values?: string[];
   groups: string[];
+  /** Portal usernames with access to this rule (in addition to groups). */
+  users: string[];
 }
 
 export interface AccessFieldRule {
@@ -31,6 +34,8 @@ export interface AccessFieldRule {
 
 export interface AccessConfig {
   fullAccessGroups: string[];
+  /** Portal usernames with unrestricted (1=1) access. */
+  fullAccessUsers: string[];
   rules: AccessFieldRule[];
 }
 
@@ -40,6 +45,7 @@ export type AccessConfigValidationResult =
 
 const emptyAccessConfig: AccessConfig = {
   fullAccessGroups: [],
+  fullAccessUsers: [],
   rules: [],
 };
 
@@ -48,6 +54,8 @@ const ACCESS_FIELD_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Portal group ids + rule scalar values — no SQL control chars. */
 const ACCESS_SAFE_TOKEN_RE = /^[\w.\-:@+#/()\[\]'ʼʻ` ]{0,200}$/u;
 const ACCESS_GROUP_ID_RE = /^[\w.\-]{1,128}$/;
+/** Portal usernames (may look like emails in some orgs). */
+const ACCESS_USER_ID_RE = /^[\w.\-@+]{1,128}$/;
 const MAX_ACCESS_RULES_PER_FIELD = 64;
 const MAX_ACCESS_FIELDS = 64;
 const MAX_INCLUDE_VALUES = 200;
@@ -56,8 +64,18 @@ let activeAccessConfig: AccessConfig = emptyAccessConfig;
 let accessWhere = "1=0";
 let accessConfigProvided = false;
 
+/**
+ * Portal identity applied at connect time. App-store user/groups can lag or
+ * miss username; finalizeConnection refreshes these after community/self.
+ */
+let runtimeUsername = "";
+let runtimeGroupIds: string[] | null = null;
+
 export let fullAccess = false;
 export let lockedViloyat = "";
+
+/** Prefer this over importing `lockedViloyat` — webpack CJS can snapshot the let. */
+export const getLockedViloyat = (): string => lockedViloyat;
 
 /** Strip LIKE metacharacters — ArcGIS often rejects ESCAPE clauses. */
 export const escapeAccessLikePattern = (value: string): string =>
@@ -71,6 +89,15 @@ const isSafeAccessToken = (value: string): boolean =>
 
 const isSafeGroupId = (groupId: string): boolean =>
   ACCESS_GROUP_ID_RE.test(String(groupId ?? "").trim());
+
+const isSafeUserId = (userId: string): boolean =>
+  ACCESS_USER_ID_RE.test(String(userId ?? "").trim());
+
+const idsInclude = (ids: string[], candidate: string): boolean => {
+  const needle = String(candidate ?? "").trim().toLowerCase();
+  if (!needle) return false;
+  return ids.some((id) => String(id ?? "").trim().toLowerCase() === needle);
+};
 
 const normalizeOperator = (operator: unknown): RuleOperator | null => {
   if (
@@ -103,6 +130,7 @@ const normalizeAccessRule = (raw: unknown): AccessRule => {
     to: optionalString(rule.to),
     values: toStringList(rule.values),
     groups: toStringList(rule.groups),
+    users: toStringList(rule.users),
   };
 };
 
@@ -126,6 +154,7 @@ export const normalizeAccessConfig = (config: unknown): AccessConfig => {
 
   return {
     fullAccessGroups: toStringList(rawConfig.fullAccessGroups),
+    fullAccessUsers: toStringList(rawConfig.fullAccessUsers),
     rules: Array.isArray(rawConfig.rules)
       ? rawConfig.rules.map(normalizeAccessFieldRule)
       : [],
@@ -146,7 +175,7 @@ export const validateAccessConfigImport = (
   }
 
   const raw = data as Record<string, unknown>;
-  const allowedKeys = new Set(["fullAccessGroups", "rules"]);
+  const allowedKeys = new Set(["fullAccessGroups", "fullAccessUsers", "rules"]);
   for (const key of Object.keys(raw)) {
     if (!allowedKeys.has(key)) {
       errors.push(`Unknown top-level key: ${key}`);
@@ -158,6 +187,12 @@ export const validateAccessConfigImport = (
     !Array.isArray(raw.fullAccessGroups)
   ) {
     errors.push("fullAccessGroups must be an array");
+  }
+  if (
+    raw.fullAccessUsers !== undefined &&
+    !Array.isArray(raw.fullAccessUsers)
+  ) {
+    errors.push("fullAccessUsers must be an array");
   }
   if (raw.rules !== undefined && !Array.isArray(raw.rules)) {
     errors.push("rules must be an array");
@@ -191,6 +226,12 @@ export const validateAccessConfigImport = (
     }
   }
 
+  for (const userId of config.fullAccessUsers) {
+    if (!isSafeUserId(userId)) {
+      errors.push(`Invalid fullAccess user id: ${userId}`);
+    }
+  }
+
   for (const fieldRule of config.rules) {
     if (!fieldRule.field.trim() || !isSafeAccessFieldName(fieldRule.field)) {
       errors.push(`Invalid field name: ${fieldRule.field || "(empty)"}`);
@@ -208,6 +249,11 @@ export const validateAccessConfigImport = (
       for (const groupId of rule.groups) {
         if (!isSafeGroupId(groupId)) {
           errors.push(`Invalid rule group id: ${groupId}`);
+        }
+      }
+      for (const userId of rule.users) {
+        if (!isSafeUserId(userId)) {
+          errors.push(`Invalid rule user id: ${userId}`);
         }
       }
       const scalars = [
@@ -245,12 +291,15 @@ export const summarizeAccessConfigDiff = (
 ): string => {
   const beforeGroups = before.fullAccessGroups.length;
   const afterGroups = after.fullAccessGroups.length;
+  const beforeUsers = before.fullAccessUsers.length;
+  const afterUsers = after.fullAccessUsers.length;
   const beforeRules = before.rules.reduce((n, f) => n + f.rules.length, 0);
   const afterRules = after.rules.reduce((n, f) => n + f.rules.length, 0);
   const beforeFields = before.rules.length;
   const afterFields = after.rules.length;
   return [
     `Full-access groups: ${beforeGroups} → ${afterGroups}`,
+    `Full-access users: ${beforeUsers} → ${afterUsers}`,
     `Field definitions: ${beforeFields} → ${afterFields}`,
     `Rules: ${beforeRules} → ${afterRules}`,
   ].join("\n");
@@ -270,6 +319,55 @@ const quoteValue = (value: string): string => {
   return `'${escapeArcGIS(trimmed)}'`;
 };
 
+const isNumericLiteral = (value: string): boolean =>
+  /^-?\d+(\.\d+)?$/.test(String(value ?? "").trim());
+
+/** Agri / vegetation code fields — stored as numbers on this server. */
+const NUMERIC_CODE_ACCESS_FIELDS = new Set([
+  "region",
+  "region_id",
+  "soato",
+  "district",
+  "crop_id",
+]);
+
+/**
+ * Equality for access rules.
+ * - Code fields (`region`, `soato`, …): unquoted numbers only. Quoting or
+ *   OR-dual forms break numeric columns with "Unable to complete operation".
+ * - Other numeric literals: dual form (string or number columns).
+ * - Text: quoted.
+ */
+const buildEqualClause = (field: string, value: string): string => {
+  const trimmed = String(value ?? "").trim();
+  const quoted = quoteValue(trimmed);
+  if (
+    isNumericLiteral(trimmed) &&
+    NUMERIC_CODE_ACCESS_FIELDS.has(field.toLowerCase())
+  ) {
+    return `${field} = ${trimmed}`;
+  }
+  if (isNumericLiteral(trimmed) && quoted === trimmed) {
+    return `(${field} = ${trimmed} OR ${field} = '${escapeArcGIS(trimmed)}')`;
+  }
+  return `${field} = ${quoted}`;
+};
+
+const buildIncludeClause = (field: string, values: string[]): string => {
+  const cleaned = values.map((v) => String(v).trim()).filter(Boolean);
+  if (!cleaned.length) return "1=0";
+  const allNumeric = cleaned.every(isNumericLiteral);
+  if (allNumeric && NUMERIC_CODE_ACCESS_FIELDS.has(field.toLowerCase())) {
+    return `${field} IN (${cleaned.join(", ")})`;
+  }
+  if (allNumeric) {
+    const nums = cleaned.join(", ");
+    const strs = cleaned.map((v) => `'${escapeArcGIS(v)}'`).join(", ");
+    return `(${field} IN (${nums}) OR ${field} IN (${strs}))`;
+  }
+  return `${field} IN (${cleaned.map((v) => quoteValue(v)).join(", ")})`;
+};
+
 export const buildAccessRuleWhere = (
   field: string,
   rule: AccessRule,
@@ -282,7 +380,7 @@ export const buildAccessRuleWhere = (
   if (rule.operator === "equal") {
     const value = String(rule.value ?? "");
     if (!isSafeAccessToken(value)) return "1=0";
-    return `${safeField} = ${quoteValue(value)}`;
+    return buildEqualClause(safeField, value);
   }
 
   if (rule.operator === "range") {
@@ -295,7 +393,7 @@ export const buildAccessRuleWhere = (
   if (rule.operator === "include") {
     const values = (rule.values ?? []).filter((v) => isSafeAccessToken(String(v)));
     if (!values.length) return "1=0";
-    return `${safeField} IN (${values.map((v) => quoteValue(String(v))).join(", ")})`;
+    return buildIncludeClause(safeField, values.map(String));
   }
 
   if (rule.operator === "like") {
@@ -308,20 +406,38 @@ export const buildAccessRuleWhere = (
   return "1=0";
 };
 
-const getCurrentUserGroupIds = (): string[] =>
-  Array.from(getAppStore().getState()?.user?.groups ?? []).map(
+const getCurrentUserGroupIds = (): string[] => {
+  if (runtimeGroupIds) return runtimeGroupIds;
+  return Array.from(getAppStore().getState()?.user?.groups ?? []).map(
     (group: { id?: unknown }) => String(group?.id),
   );
+};
+
+const getCurrentUsername = (): string => {
+  if (runtimeUsername) return runtimeUsername;
+  return String(getAppStore().getState()?.user?.username ?? "").trim();
+};
 
 const isAccessConfigEmpty = (config: AccessConfig): boolean =>
-  !config.fullAccessGroups.length && !config.rules.length;
+  !config.fullAccessGroups.length &&
+  !config.fullAccessUsers.length &&
+  !config.rules.length;
+
+const ruleAppliesToUser = (
+  rule: AccessRule,
+  userGroups: string[],
+  username: string,
+): boolean =>
+  (rule.groups ?? []).some((groupId) => userGroups.includes(groupId)) ||
+  idsInclude(rule.users ?? [], username);
 
 const checkingAccess = (config: AccessConfig): string => {
   const userGroups = getCurrentUserGroupIds();
+  const username = getCurrentUsername();
 
-  const hasFullAccess = config.fullAccessGroups.some((groupId) =>
-    userGroups.includes(groupId),
-  );
+  const hasFullAccess =
+    config.fullAccessGroups.some((groupId) => userGroups.includes(groupId)) ||
+    idsInclude(config.fullAccessUsers, username);
   if (hasFullAccess) {
     return "1=1";
   }
@@ -329,10 +445,7 @@ const checkingAccess = (config: AccessConfig): string => {
   const allowedClauses: string[] = [];
   for (const fieldRule of config.rules) {
     for (const rule of fieldRule.rules) {
-      const hasRuleAccess = rule.groups.some((groupId) =>
-        userGroups.includes(groupId),
-      );
-      if (hasRuleAccess) {
+      if (ruleAppliesToUser(rule, userGroups, username)) {
         allowedClauses.push(buildAccessRuleWhere(fieldRule.field, rule));
       }
     }
@@ -375,12 +488,29 @@ const parseLockedRegionFromAccess = (where: string): string => {
  */
 const deriveLockedViloyatFromConfig = (config: AccessConfig): string => {
   const groups = getCurrentUserGroupIds().map((id) => ({ id }));
-  const allowed = resolveAllowedViloyatsForGroups(groups, config);
+  const allowed = resolveAllowedViloyatsForGroups(
+    groups,
+    config,
+    getCurrentUsername(),
+  );
   return allowed.length === 1 ? allowed[0] : "";
 };
 
 /** Shared agri-sql key form (normalize + trim). Access keys are dictionary lookups. */
 const normalizeApos = normalizeAposKey;
+
+/**
+ * Prefer human region names for UI / MapImage lock (SOATO → "Toshkent viloyati").
+ * SQL access WHERE still uses the raw rule value (`region = 1727`).
+ */
+const toAccessLockLabel = (value: string): string => {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  if (/^\d{4}$/.test(raw)) {
+    return regionSoatoToDisplayName(raw) || raw;
+  }
+  return normalizeApos(raw);
+};
 
 const extractViloyatValuesFromRule = (
   field: string,
@@ -405,25 +535,25 @@ const extractViloyatValuesFromRule = (
 export const resolveAllowedViloyatsForGroups = (
   groups: Array<{ id: string }>,
   config: AccessConfig = activeAccessConfig,
+  username: string = getCurrentUsername(),
 ): string[] => {
   const userGroupIds = groups.map((group) => String(group.id));
   const allowed = new Set<string>();
 
-  const hasFullAccess = config.fullAccessGroups.some((groupId) =>
-    userGroupIds.includes(groupId),
-  );
+  const hasFullAccess =
+    config.fullAccessGroups.some((groupId) =>
+      userGroupIds.includes(groupId),
+    ) || idsInclude(config.fullAccessUsers, username);
   if (hasFullAccess) {
     return [];
   }
 
   for (const fieldRule of config.rules) {
     for (const rule of fieldRule.rules) {
-      const hasRuleAccess = rule.groups.some((groupId) =>
-        userGroupIds.includes(groupId),
-      );
-      if (!hasRuleAccess) continue;
+      if (!ruleAppliesToUser(rule, userGroupIds, username)) continue;
       extractViloyatValuesFromRule(fieldRule.field, rule).forEach((value) => {
-        if (value) allowed.add(value);
+        const label = toAccessLockLabel(value);
+        if (label) allowed.add(label);
       });
     }
   }
@@ -447,9 +577,11 @@ const updateComputedAccess = (): void => {
   }
   // Structural first — handles spaces in names and single-value `include`.
   // SQL regex is only a fallback for unusual field shapes.
-  lockedViloyat =
+  // Region-code rules (`region = 1727`) become display names for MapImage lock.
+  lockedViloyat = toAccessLockLabel(
     deriveLockedViloyatFromConfig(activeAccessConfig) ||
-    parseLockedRegionFromAccess(accessWhere);
+      parseLockedRegionFromAccess(accessWhere),
+  );
 };
 
 const accessWhereListeners = new Set<() => void>();
@@ -478,6 +610,26 @@ export const setAccessConfig = (config?: unknown): void => {
   const previousWhere = accessWhere;
   accessConfigProvided = config != null;
   activeAccessConfig = normalizeAccessConfig(config);
+  updateComputedAccess();
+  if (accessWhere !== previousWhere) {
+    accessWhereListeners.forEach((listener) => { listener(); });
+  }
+};
+
+/**
+ * Apply Portal community/self identity and recompute access WHERE.
+ * Call once the signed-in username is known so per-user rules (not only
+ * groups) unlock the correct region layer.
+ */
+export const setAccessRuntimeIdentity = (identity: {
+  username?: string | null;
+  groupIds?: Array<string | null | undefined> | null;
+}): void => {
+  const previousWhere = accessWhere;
+  runtimeUsername = String(identity.username ?? "").trim();
+  runtimeGroupIds = Array.isArray(identity.groupIds)
+    ? identity.groupIds.map((id) => String(id ?? "").trim()).filter(Boolean)
+    : null;
   updateComputedAccess();
   if (accessWhere !== previousWhere) {
     accessWhereListeners.forEach((listener) => { listener(); });

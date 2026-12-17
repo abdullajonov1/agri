@@ -56,6 +56,12 @@ describe("translateAccessWhereForSummary", () => {
     expect(translateAccessWhereForSummary("1=1")).toBe("");
     expect(translateAccessWhereForSummary("1=0")).toBe("1=0");
   });
+  test("quotes unquoted numeric region codes for the text summary table", () => {
+    expect(translateAccessWhereForSummary("region = 1727")).toBe("region_id = '1727'");
+    expect(translateAccessWhereForSummary("region IN (1727, 1714)")).toBe(
+      "region_id IN ('1727', '1714')",
+    );
+  });
 });
 
 describe("buildSummaryWhere", () => {

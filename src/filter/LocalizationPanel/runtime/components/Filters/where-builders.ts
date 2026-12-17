@@ -10,6 +10,7 @@ import { buildTumanEqualsSql, escapeArcGIS } from "../../../../../data/agri-sql"
 import { buildYearLikeClause } from "../../../../../controller/agri-where-builder";
 import { buildSpatialJoinWhere } from "../../../../../gis/agri-table-data-source";
 import { withAgriAccessWhere } from "../../../../../gis/feature-layer-data";
+import { getAccessWhere } from "../../../../../shared/agri-access-config";
 import { agriLog } from "../localization-log";
 import type { LocalizationConfig, LocalizationHost } from "../host";
 
@@ -173,6 +174,17 @@ export function buildWhereClause(
     ? `UPPER(f_inn)=UPPER('${escapeArcGIS(farmerInn)}')`
     : "";
 
+  // Access `region = 1727` must not AND onto MapImage / field layers that only
+  // expose `viloyat` — that zeros the map count ("Ma'lumot topilmadi") even
+  // when the region-year layer is painted. UI lock already scopes geography.
+  const geographyLocked = !!host.normalizeApos(
+    String(lockedViloyat || "").trim(),
+  );
+  const withAccessWhere = geographyLocked
+    ? (where: string): string =>
+        getAccessWhere() === "1=0" ? "1=0" : where
+    : withAgriAccessWhere;
+
   return assembleLocalizationWhere({
     yearClause,
     includeViloyat,
@@ -187,6 +199,6 @@ export function buildWhereClause(
     uniqueIdClause,
     farmerInnClause,
     buildSpatialJoinWhere,
-    withAccessWhere: withAgriAccessWhere,
+    withAccessWhere,
   });
 }

@@ -23,6 +23,8 @@ jest.mock("../shared/agri-singleton-layer-loader", () => ({
 }));
 jest.mock("../shared/agri-access-config", () => ({
   combineAccessWhere: (where: string) => `ACCESS AND (${where})`,
+  getAccessWhere: () => "1=1",
+  getLockedViloyat: () => "",
   onAccessWhereChange: () => () => undefined,
 }));
 

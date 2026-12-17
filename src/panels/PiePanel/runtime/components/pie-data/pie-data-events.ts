@@ -87,7 +87,10 @@ export const handleMasterFilterChange = (host: PieWidgetHost, event: Event) => {
     ? toPanelLanguage(incoming.language, host.state.language || "ru")
     : host.state.language;
 
-  const effectiveViloyat = host.normalizeName(nextViloyatRaw || "");
+  // Lock wins when filters.viloyat is empty (access-only region users).
+  const effectiveViloyat = host.normalizeName(
+    nextViloyatRaw || nextLockedViloyat || "",
+  );
   const nextTuman = host.normalizeName(nextTumanRaw || "");
 
   const parentChanged =

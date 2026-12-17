@@ -55,6 +55,32 @@ function GroupInputDialog({ title, ctl, onSave }: GroupInputProps) {
     );
 }
 
+interface UserInputProps {
+    title: string;
+    ctl: AccessSettingController;
+    onSave: () => void;
+}
+
+function UserInputDialog({ title, ctl, onSave }: UserInputProps) {
+    return (
+        <>
+            <div className="dialogTitle">{title}</div>
+
+            <input
+                className="dialogInput"
+                placeholder="Username пользователя"
+                value={ctl.formUser}
+                onChange={(e) => { ctl.setFormUser(e.target.value); }}
+            />
+
+            <div className="dialogActions">
+                <button onClick={() => { ctl.setDialog(null); }}>Cancel / Отмена</button>
+                <button onClick={onSave}>Save / Сохранить</button>
+            </div>
+        </>
+    );
+}
+
 function FieldDialog({ ctl }: DialogProps) {
     const isAdd = ctl.dialog.type === "addField";
 
@@ -181,6 +207,50 @@ function AccessDialogContent({ ctl }: DialogProps) {
                     text="Эта группа больше не будет получать доступ ко всем данным."
                     onCancel={close}
                     onConfirm={ctl.deleteGlobalGroup}
+                />
+            );
+        case "addUser":
+        case "editUser":
+            return (
+                <UserInputDialog
+                    ctl={ctl}
+                    title={
+                        ctl.dialog.type === "addUser"
+                            ? "Добавить пользователя"
+                            : "Редактировать пользователя"
+                    }
+                    onSave={ctl.saveUser}
+                />
+            );
+        case "deleteUser":
+            return (
+                <ConfirmDelete
+                    title="Delete user? / Удалить пользователя?"
+                    text="Пользователь будет удалён только из этого правила."
+                    onCancel={close}
+                    onConfirm={ctl.deleteUser}
+                />
+            );
+        case "addGlobalUser":
+        case "editGlobalUser":
+            return (
+                <UserInputDialog
+                    ctl={ctl}
+                    title={
+                        ctl.dialog.type === "addGlobalUser"
+                            ? "Add full-access user / Добавить пользователя полного доступа"
+                            : "Edit full-access user / Редактировать пользователя полного доступа"
+                    }
+                    onSave={ctl.saveGlobalUser}
+                />
+            );
+        case "deleteGlobalUser":
+            return (
+                <ConfirmDelete
+                    title="Delete full-access user? / Удалить пользователя полного доступа?"
+                    text="Этот пользователь больше не будет получать доступ ко всем данным."
+                    onCancel={close}
+                    onConfirm={ctl.deleteGlobalUser}
                 />
             );
         default:

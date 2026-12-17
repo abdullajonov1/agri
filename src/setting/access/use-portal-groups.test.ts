@@ -16,7 +16,11 @@ jest.mock("jimu-arcgis", () => ({
 const mockGetAppStore = getAppStore as unknown as jest.Mock<{ getState: () => { portalUrl?: string } }, []>;
 const mockLoad = loadArcGISJSAPIModules as unknown as jest.Mock<Promise<unknown[]>, [string[]]>;
 
-const config = (groups: string[]): AccessConfig => ({ fullAccessGroups: groups, rules: [] });
+const config = (groups: string[]): AccessConfig => ({
+  fullAccessGroups: groups,
+  fullAccessUsers: [],
+  rules: [],
+});
 
 describe("usePortalGroups", () => {
   beforeEach(() => {

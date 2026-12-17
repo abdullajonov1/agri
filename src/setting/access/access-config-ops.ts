@@ -4,7 +4,9 @@
  */
 import {
     makeGlobalGroupKey,
+    makeGlobalUserKey,
     makeGroupKey,
+    makeUserKey,
     type AccessConfig,
     type AccessFieldRule,
     type AccessRule,
@@ -64,7 +66,7 @@ export const addRule = (
         rules: [...field.rules, rule],
     }));
 
-/** Replaces a rule's condition while keeping its id and groups. */
+/** Replaces a rule's condition while keeping its id, groups and users. */
 export const replaceRuleCondition = (
     config: AccessConfig,
     fieldId: string,
@@ -74,7 +76,8 @@ export const replaceRuleCondition = (
     mapRule(config, fieldId, ruleId, (rule) => ({
         ...formRule,
         id: rule.id,
-        groups: rule.groups,
+        groups: rule.groups ?? [],
+        users: rule.users ?? [],
     }));
 
 export const removeRules = (
@@ -176,5 +179,89 @@ export const removeGlobalGroupsByKeys = (
     ...config,
     fullAccessGroups: config.fullAccessGroups.filter(
         (_, index) => !keys.includes(makeGlobalGroupKey(index))
+    ),
+});
+
+export const addRuleUser = (
+    config: AccessConfig,
+    fieldId: string,
+    ruleId: string,
+    user: string,
+): AccessConfig =>
+    mapRule(config, fieldId, ruleId, (rule) => ({
+        ...rule,
+        users: [...(rule.users ?? []), user],
+    }));
+
+export const updateRuleUser = (
+    config: AccessConfig,
+    fieldId: string,
+    ruleId: string,
+    userIndex: number,
+    user: string,
+): AccessConfig =>
+    mapRule(config, fieldId, ruleId, (rule) => ({
+        ...rule,
+        users: (rule.users ?? []).map((item, index) =>
+            index === userIndex ? user : item
+        ),
+    }));
+
+export const removeRuleUser = (
+    config: AccessConfig,
+    fieldId: string,
+    ruleId: string,
+    userIndex: number,
+): AccessConfig =>
+    mapRule(config, fieldId, ruleId, (rule) => ({
+        ...rule,
+        users: (rule.users ?? []).filter((_, index) => index !== userIndex),
+    }));
+
+/** Removes every rule user of a field whose selection key is in `keys`. */
+export const removeRuleUsersByKeys = (
+    config: AccessConfig,
+    fieldId: string,
+    keys: string[],
+): AccessConfig =>
+    mapField(config, fieldId, (field) => ({
+        ...field,
+        rules: field.rules.map((rule) => ({
+            ...rule,
+            users: (rule.users ?? []).filter(
+                (_, index) => !keys.includes(makeUserKey(rule.id, index))
+            ),
+        })),
+    }));
+
+export const addGlobalUser = (config: AccessConfig, user: string): AccessConfig => ({
+    ...config,
+    fullAccessUsers: [...(config.fullAccessUsers ?? []), user],
+});
+
+export const updateGlobalUser = (
+    config: AccessConfig,
+    userIndex: number,
+    user: string,
+): AccessConfig => ({
+    ...config,
+    fullAccessUsers: (config.fullAccessUsers ?? []).map((item, index) =>
+        index === userIndex ? user : item
+    ),
+});
+
+export const removeGlobalUser = (config: AccessConfig, userIndex: number): AccessConfig => ({
+    ...config,
+    fullAccessUsers: (config.fullAccessUsers ?? []).filter((_, index) => index !== userIndex),
+});
+
+/** Removes every full-access user whose selection key is in `keys`. */
+export const removeGlobalUsersByKeys = (
+    config: AccessConfig,
+    keys: string[],
+): AccessConfig => ({
+    ...config,
+    fullAccessUsers: (config.fullAccessUsers ?? []).filter(
+        (_, index) => !keys.includes(makeGlobalUserKey(index))
     ),
 });

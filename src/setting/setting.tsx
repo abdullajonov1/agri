@@ -297,6 +297,28 @@ export default class Setting extends React.PureComponent<
           ))}
         </div>
 
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>
+            Logout (SSO / OneID)
+          </div>
+          <p style={{ marginBottom: 10, fontSize: 12, color: "#5b6b7a" }}>
+            External SSO (Keycloak / OneID) logout URL. Without it, logout only
+            closes the Portal session and the SSO button signs the user back in
+            without credentials. {"{redirect_uri}"} is replaced automatically
+            with the Portal sign-out address.
+          </p>
+          <TextInput
+            size="sm"
+            value={String(cfg.ssoLogoutUrl || "")}
+            placeholder="https://sso.example.uz/realms/org/protocol/openid-connect/logout?client_id=...&post_logout_redirect_uri={redirect_uri}"
+            onChange={(e) => {
+              this.updateConfig({
+                ssoLogoutUrl: (e.target as HTMLInputElement).value.trim(),
+              });
+            }}
+          />
+        </div>
+
         <AgriPopupSettingPanel {...this.props} />
 
         <AgriAccessSettingPanel {...this.props} />
