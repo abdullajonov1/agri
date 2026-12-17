@@ -189,6 +189,48 @@ describe("handleMasterFilterChange", () => {
     expect(host.fetchCategoryData).toHaveBeenCalled();
   });
 
+  describe("farmer-only change", () => {
+    const categoryData = {
+      categories: [
+        { key: "Wheat", value: 1, percentage: 50 },
+        { key: "Cotton", value: 1, percentage: 50 },
+      ],
+      totalValue: 2,
+    };
+
+    it("keeps the crop selection when a farmer is set", () => {
+      const host = makeHost({ categoryData, turlar: ["wheat", "cotton"], selectedCategories: ["wheat", "cotton"] });
+      handleMasterFilterChange(host, filterEvent({ filters: { farmerInn: "123", turlar: ["wheat", "cotton"] } }));
+      expect(host.state.farmerInn).toBe("123");
+      expect(host.state.selectedCategories).toEqual(["wheat", "cotton"]);
+      expect(host.state.turlar).toEqual(["wheat", "cotton"]);
+      expect(host.state.activeSlice).toBe(0);
+      expect(host.fetchCategoryData).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the crop selection when the farmer is cleared", () => {
+      const host = makeHost({ categoryData, farmerInn: "123", turlar: ["wheat", "cotton"], selectedCategories: ["wheat", "cotton"] });
+      handleMasterFilterChange(host, filterEvent({ filters: { farmerInn: "", turlar: ["wheat", "cotton"] } }));
+      expect(host.state.farmerInn).toBe("");
+      expect(host.state.selectedCategories).toEqual(["wheat", "cotton"]);
+      expect(host.state.activeSlice).toBe(0);
+    });
+
+    it("still empties the selection when the region changes", () => {
+      const host = makeHost({ categoryData, turlar: ["wheat"], selectedCategories: ["wheat"] });
+      handleMasterFilterChange(host, filterEvent({ filters: { viloyat: "Andijon", farmerInn: "123", turlar: ["wheat"] } }));
+      expect(host.state.selectedCategories).toEqual([]);
+      expect(host.state.activeSlice).toBeNull();
+    });
+
+    it("stays empty when the farmer changes with no crops selected", () => {
+      const host = makeHost({ categoryData });
+      handleMasterFilterChange(host, filterEvent({ filters: { farmerInn: "123", turlar: [] } }));
+      expect(host.state.selectedCategories).toEqual([]);
+      expect(host.state.activeSlice).toBeNull();
+    });
+  });
+
   it("falls back to single turi and yields activeSlice null when no category matches", () => {
     const host = makeHost();
     handleMasterFilterChange(host, filterEvent({ filters: { turi: "Rice" } }));
