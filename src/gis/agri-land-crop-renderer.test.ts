@@ -1,5 +1,6 @@
 jest.mock("../panels/ReserveCropPanel/runtime/reserve-crop-data", () => ({
   queryLandCropRows: jest.fn(),
+  queryReserveCropRows: jest.fn(),
 }));
 jest.mock("./agri-reserve-land-data-source", () => ({ getAgriReserveLandLayer: jest.fn() }));
 jest.mock("./agri-unused-land-data-source", () => ({ getAgriUnusedLandLayer: jest.fn() }));
@@ -8,7 +9,10 @@ jest.mock("../shared/agri-crop-color-registry", () => ({
     crops.map((crop) => ({ Paxta: "#ffffff", "Bug'doy": "#ffcc00" })[crop] || "#123456"),
 }));
 
-import { queryLandCropRows } from "../panels/ReserveCropPanel/runtime/reserve-crop-data";
+import {
+  queryLandCropRows,
+  queryReserveCropRows,
+} from "../panels/ReserveCropPanel/runtime/reserve-crop-data";
 import type { ReserveCropRow } from "../panels/ReserveCropPanel/runtime/reserve-crop-data";
 import { getAgriReserveLandLayer } from "./agri-reserve-land-data-source";
 import { getAgriUnusedLandLayer } from "./agri-unused-land-data-source";
@@ -76,19 +80,22 @@ describe("buildLandCropRenderer", () => {
 
 describe("applyLandCropRenderer", () => {
   const rowsMock = queryLandCropRows as jest.Mock;
+  const reserveRowsMock = queryReserveCropRows as jest.Mock;
 
   beforeEach(() => {
     rowsMock.mockReset().mockResolvedValue(ROWS);
+    reserveRowsMock.mockReset().mockResolvedValue(ROWS);
     (getAgriReserveLandLayer as jest.Mock).mockResolvedValue({ layer: { fields, id: "reserve" } });
     (getAgriUnusedLandLayer as jest.Mock).mockResolvedValue({
       layer: { fields: [...fields, { name: "Maydon", type: "double" }], id: "unused" },
     });
   });
 
-  it("sets the renderer on the reserve layer from the chart's query", async () => {
+  it("sets the renderer on the reserve layer from the shared reserve rows", async () => {
     const layer = { fields, renderer: null } as unknown as __esri.FeatureLayer;
     await expect(applyLandCropRenderer(layer, "reserve", SCOPE)).resolves.toBe(true);
-    expect(rowsMock).toHaveBeenCalledWith(expect.objectContaining({ id: "reserve" }), SCOPE, "maydon");
+    expect(reserveRowsMock).toHaveBeenCalledWith(SCOPE);
+    expect(rowsMock).not.toHaveBeenCalled();
     expect((layer.renderer as unknown as { type: string }).type).toBe("unique-value");
   });
 
@@ -102,7 +109,7 @@ describe("applyLandCropRenderer", () => {
     const own = { type: "simple" };
     const layer = { fields, renderer: own } as unknown as __esri.FeatureLayer;
     await expect(applyLandCropRenderer(layer, "reserve", SCOPE, () => true)).resolves.toBe(false);
-    rowsMock.mockResolvedValueOnce([]);
+    reserveRowsMock.mockResolvedValueOnce([]);
     await expect(applyLandCropRenderer(layer, "reserve", SCOPE)).resolves.toBe(false);
     expect(layer.renderer).toBe(own);
   });
