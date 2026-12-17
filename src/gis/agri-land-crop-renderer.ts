@@ -8,11 +8,11 @@
  */
 import {
   queryLandCropRows,
+  queryReserveCropRows,
   type ReserveCropRow,
 } from "../panels/ReserveCropPanel/runtime/reserve-crop-data";
 import { resolveCropColors } from "../shared/agri-crop-color-registry";
 import { hexToRgba, type CropFillSymbolJson } from "../filter/localization/crop-renderer";
-import { getAgriReserveLandLayer } from "./agri-reserve-land-data-source";
 import { getAgriUnusedLandLayer } from "./agri-unused-land-data-source";
 import type { AgriLandOverlay } from "../store/agri-land-overlay-store";
 import type { AgriLandScope } from "./agri-land-layers";
@@ -138,9 +138,8 @@ async function queryOverlayCropRows(
   scope: AgriLandScope,
 ): Promise<ReserveCropRow[]> {
   if (overlay === "reserve") {
-    // Same layer + arguments as the reserve chart → served from its cache.
-    const { layer } = await getAgriReserveLandLayer();
-    return queryLandCropRows(layer, scope, "maydon");
+    // Same shared land facts as the reserve chart; no own group query.
+    return queryReserveCropRows(scope);
   }
   const { layer } = await getAgriUnusedLandLayer();
   return queryLandCropRows(layer, scope, fieldName(layer, "maydon") || null);
