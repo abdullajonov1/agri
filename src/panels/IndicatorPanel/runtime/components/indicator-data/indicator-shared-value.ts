@@ -7,6 +7,7 @@ import { queryStatusCountsSummary } from "../../../../../gis/vegetation/status/s
 import { queryAgriRecordByUniqueId } from "../../../../../gis/agri-table-data-source";
 import { agriVhIndicatorLog } from "../../../../../gis/agri-debug-log";
 import { getTuriCropLookupKey } from "../../../../../shared/agri-crop-labels";
+import { normalizeUniqueidKey } from "../../../../../data/agri-uniqueid-sql";
 import { errorMessage } from "../../../../../shared/agri-plain-object";
 
 const NO_FILTER_EXPRESSIONS = new Set(["", "1=1"]);
@@ -93,6 +94,19 @@ const resolveStatusValue = async (host: IndicatorWidgetHost): Promise<number | n
 };
 
 /**
+ * Status + clicked field: the status id list decides membership (not in the
+ * list is an empty total, no query); otherwise the loaded record answers.
+ * Null while the id list is still pending.
+ */
+const resolveStatusPolygonValue = async (host: IndicatorWidgetHost): Promise<number | null> => {
+  const ids = host.state.vhUniqueids;
+  if (!Array.isArray(ids)) return null;
+  const clicked = normalizeUniqueidKey(host.state.selectedUniqueid);
+  if (!ids.some((id) => normalizeUniqueidKey(id) === clicked)) return 0;
+  return resolvePolygonValue(host);
+};
+
+/**
  * Total area from a shared source instead of a layer query: the selected
  * polygon row, the status bar total for an active VH, or the table facts.
  * Returns null when no shared source applies (caller runs its own query).
@@ -102,7 +116,7 @@ export const resolveSharedIndicatorValue = async (host: IndicatorWidgetHost): Pr
   const hasVh = !!String(host.state.selectedVegetationStatus || "").trim();
   const hasUniqueid = !!String(host.state.selectedUniqueid || "").trim();
   try {
-    if (hasVh) return hasUniqueid ? null : await resolveStatusValue(host);
+    if (hasVh) return hasUniqueid ? await resolveStatusPolygonValue(host) : await resolveStatusValue(host);
     return hasUniqueid ? await resolvePolygonValue(host) : await resolveTableValue(host);
   } catch (error: unknown) {
     agriVhIndicatorLog("shared-value-failed", { error: errorMessage(error) });

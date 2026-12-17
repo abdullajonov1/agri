@@ -4,6 +4,7 @@ import { FARMER_FIELD_OUT_FIELDS, getFarmerFields } from "../../../../data/agri-
 import { resolveTableScope } from "../../../../data/agri-table-facts";
 import { getLockedViloyat } from "../../../../shared/agri-access-config";
 import { isFarmerOnlyFilter } from "./table-handlers";
+import { compareRows, parseRowOrder, type LoadedRow } from "./table-rows";
 
 export interface TablePage {
   totalCount: number;
@@ -11,36 +12,8 @@ export interface TablePage {
   features: Array<{ attributes?: Record<string, unknown> | null }>;
 }
 
-const ORDER_RE = /^(\S+)(?: (ASC|DESC))?$/i;
+const FARMER_AREA_FIELD = "maydon";
 const LOADED_FARMER_FIELDS = new Set(FARMER_FIELD_OUT_FIELDS.map((f) => f.toLowerCase()));
-
-type FarmerOrder = "objectid" | "maydonAsc" | "maydonDesc";
-
-/** The table's two orders: object id only (default) or area, then object id; null for any other. */
-function parseFarmerOrder(order: string[], oidField: string): FarmerOrder | null {
-  const parts = order.map((text) => ORDER_RE.exec(text.trim()));
-  const tie = parts[parts.length - 1];
-  const tieField = tie?.[1].toLowerCase();
-  const isOidAsc =
-    (tieField === "objectid" || tieField === oidField.toLowerCase()) &&
-    tie?.[2]?.toUpperCase() !== "DESC";
-  if (!isOidAsc) return null;
-  if (parts.length === 1) return "objectid";
-  const first = parts[0];
-  if (parts.length !== 2 || first?.[1].toLowerCase() !== "maydon") return null;
-  return first[2]?.toUpperCase() === "DESC" ? "maydonDesc" : "maydonAsc";
-}
-
-type LoadedRow = { attributes: Readonly<Record<string, unknown>> };
-
-function compareRows(order: FarmerOrder): (a: LoadedRow, b: LoadedRow) => number {
-  const byOid = (a: LoadedRow, b: LoadedRow): number =>
-    Number(a.attributes.objectid) - Number(b.attributes.objectid);
-  if (order === "objectid") return byOid;
-  const sign = order === "maydonDesc" ? -1 : 1;
-  return (a, b) =>
-    sign * (Number(a.attributes.maydon) - Number(b.attributes.maydon)) || byOid(a, b);
-}
 
 /** The picked farmer's rows in the table's order; null = not a farmer view or the server must sort. */
 async function loadSortedFarmerRows(
@@ -48,7 +21,7 @@ async function loadSortedFarmerRows(
   oidField: string,
 ): Promise<LoadedRow[] | null> {
   if (!isFarmerOnlyFilter(host)) return null;
-  const order = parseFarmerOrder(host.getTableOrderByFields(), oidField);
+  const order = parseRowOrder(host.getTableOrderByFields(), oidField, FARMER_AREA_FIELD);
   if (order === null) return null;
   try {
     const { yil, viloyat, tuman } = host.state.regionalFilters;
@@ -58,7 +31,7 @@ async function loadSortedFarmerRows(
     const fields = await getFarmerFields({ yil: scope.year, region: scope.region, district: scope.district, inn });
     // Empty areas are left to the database.
     if (order !== "objectid" && fields.some((f) => f.attributes.maydon == null)) return null;
-    return [...fields].sort(compareRows(order));
+    return [...fields].sort(compareRows(order, oidField, FARMER_AREA_FIELD));
   } catch {
     return null;
   }

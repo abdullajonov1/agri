@@ -9,6 +9,7 @@ import type { VegetationIndiceType } from "../../../../gis/agri-polygon-api-sour
 import { graffLog } from "../graff-log";
 import { onCacheOffReset } from "../../../../shared/agri-cache-switch";
 import { loadFarmerPage, type TablePage } from "./farmer-page";
+import { getTableOutFields, loadRowsPage } from "./table-rows";
 import { loadTotalAndPage, rememberDisplayedTotal } from "./table-total";
 
 export const fetchFilterOptions = (host: GraffWidgetHost): Promise<void> => {
@@ -351,17 +352,8 @@ export const fetchData = async (host: GraffWidgetHost, opts?: { preservePage?: b
       }
     }
 
-    const displayFields = host.getDisplayFields();
-    const statusField = host.getStatusFieldNameForCurrentDate();
     const oidField = featureLayer.objectIdField || "objectid";
-    const outFields = Array.from(
-      new Set([
-        ...configuredFields,
-        ...displayFields,
-        oidField,
-        ...(statusField ? [statusField] : []),
-      ]),
-    );
+    const outFields = getTableOutFields(host);
 
     const pendingId = String(host._pendingScrollUniqueid || "").trim();
     const target =
@@ -373,10 +365,11 @@ export const fetchData = async (host: GraffWidgetHost, opts?: { preservePage?: b
     const wantedPage = target ?? page;
 
     const farmerPage = await loadFarmerPage(host, outFields, oidField, wantedPage);
+    const rowsPage = farmerPage ?? (await loadRowsPage(host, wantedPage));
     const loaded =
-      farmerPage ?? (await loadServerPage(host, featureLayer, whereClause, outFields, wantedPage));
+      rowsPage ?? (await loadServerPage(host, featureLayer, whereClause, outFields, wantedPage));
     if (isStale() || !loaded) return;
-    if (!farmerPage && "isTotalKnown" in loaded && loaded.isTotalKnown) {
+    if (!farmerPage && (rowsPage || ("isTotalKnown" in loaded && loaded.isTotalKnown))) {
       rememberDisplayedTotal(host, whereClause, loaded.totalCount);
     }
     const { totalCount, safePage, features } = loaded;

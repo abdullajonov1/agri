@@ -5,6 +5,7 @@ import { extractGraffYearToken } from "../../../../data/agri-graff-date";
 import { queryAgriRecordByUniqueId } from "../../../../gis/agri-table-data-source";
 import { getLockedViloyat } from "../../../../shared/agri-access-config";
 import { findFarmerRowPage } from "./farmer-page";
+import { findLoadedRowPage } from "./table-rows";
 
 export const scrollSelectedRowIntoCenter = (host: GraffWidgetHost): void => {
   const container = host.tableContainerRef.current;
@@ -87,6 +88,25 @@ function codeOf(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** True when the table is only a status list of ids (plus geography): nothing else narrows it. */
+function isStatusIdsFilter(host: GraffWidgetHost): boolean {
+  const regional = host.state.regionalFilters;
+  if (!regional?.yil || !String(regional.vh || "").trim() || regional.uzspace) return false;
+  if (!Array.isArray(host.state.vhUniqueids)) return false;
+  if (String(host.state.farmerInn || "").trim()) return false;
+  return !(host.state.isSearchActive && String(host.state.searchText || "").trim());
+}
+
+function statusIdsHave(host: GraffWidgetHost, uniqueid: string): boolean {
+  const wanted = host.normalizeUniqueidKey(uniqueid);
+  return (host.state.vhUniqueids ?? []).some((id) => host.normalizeUniqueidKey(id) === wanted);
+}
+
+/** The status list is the whole filter and the id is not in it: it has no page. */
+function statusIdsExclude(host: GraffWidgetHost, uniqueid: string): boolean {
+  return isStatusIdsFilter(host) && !statusIdsHave(host, uniqueid);
+}
+
 /**
  * The selected field's record is already loaded and cached; reuse it for the
  * row lookup when it lies inside the current year/region/district filter.
@@ -95,7 +115,8 @@ async function findLoadedRecord(
   host: GraffWidgetHost,
   uniqueid: string,
 ): Promise<Record<string, unknown> | null> {
-  if (!isGeographyOnlyFilter(host)) return null;
+  const isInStatusIds = isStatusIdsFilter(host) && statusIdsHave(host, uniqueid);
+  if (!isGeographyOnlyFilter(host) && !isInStatusIds) return null;
   const { yil, viloyat, tuman } = host.state.regionalFilters;
   const record = await queryAgriRecordByUniqueId(uniqueid);
   if (!record) return null;
@@ -120,6 +141,9 @@ export async function resolveTablePageForUniqueid(host: GraffWidgetHost, uniquei
   const oidField = layer.objectIdField || "objectid";
   const farmerRowPage = await findFarmerRowPage(host, uniqueid, oidField);
   if (farmerRowPage !== null) return farmerRowPage;
+  const loadedRowPage = await findLoadedRowPage(host, uniqueid);
+  if (loadedRowPage) return loadedRowPage.page;
+  if (statusIdsExclude(host, uniqueid)) return null;
 
   const whereClause = host.buildWhereClause();
   const idWhere = host.buildUniqueidWhere(uniqueid);
