@@ -252,6 +252,64 @@ describe("syncAgriLandLayers", () => {
     expect(group.visible).toBe(false);
   });
 
+  describe("lazy creation", () => {
+    class LazyLayer {
+      type = "feature";
+      url: string;
+      visible: boolean;
+      definitionExpression = "";
+      fields = textFields;
+      load = jest.fn((): Promise<void> => Promise.resolve());
+      constructor(props: { url: string; visible: boolean }) {
+        this.url = props.url;
+        this.visible = props.visible;
+      }
+    }
+    const setup = () => {
+      const created: LazyLayer[] = [];
+      mockLoad.mockReset();
+      mockLoad.mockResolvedValue([
+        function make(props: { url: string; visible: boolean }): LazyLayer {
+          const layer = new LazyLayer(props);
+          created.push(layer);
+          return layer;
+        },
+      ]);
+      const map = {
+        allLayers: { toArray: () => created },
+        add: jest.fn(),
+        remove: jest.fn(),
+      };
+      return { created, map, view: { map } as unknown as __esri.MapView };
+    };
+
+    it("creates no layer while both overlays are off, even when the filter changes", async () => {
+      const { created, map, view } = setup();
+      await syncAgriLandLayers(view, null, SCOPE);
+      await syncAgriLandLayers(view, null, { ...SCOPE, yil: "2025" });
+      await syncAgriLandLayers(view, null, { ...SCOPE, tuman: "Guliston" }, "turi IN ('Paxta')");
+      expect(created).toHaveLength(0);
+      expect(map.add).not.toHaveBeenCalled();
+      expect(mockLoad).not.toHaveBeenCalled();
+    });
+
+    it("creates the layer once on first switch-on with the current filter, then reuses it", async () => {
+      const { created, map, view } = setup();
+      await syncAgriLandLayers(view, null, SCOPE);
+      const scope = { ...SCOPE, yil: "2025" };
+      await syncAgriLandLayers(view, "reserve", scope);
+      expect(created).toHaveLength(1);
+      expect(created[0].definitionExpression).toContain("yil LIKE '2025%'");
+      expect(created[0].visible).toBe(true);
+      await syncAgriLandLayers(view, null, scope);
+      expect(created[0].visible).toBe(false);
+      await syncAgriLandLayers(view, "reserve", scope);
+      expect(created).toHaveLength(1);
+      expect(map.add).toHaveBeenCalledTimes(1);
+      expect(created[0].visible).toBe(true);
+    });
+  });
+
   it("a newer sync wins over one still loading", async () => {
     let finishLoad: () => void = () => undefined;
     const r = reserve();
