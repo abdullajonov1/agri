@@ -4,11 +4,8 @@ import { arcgisEaseInOut } from "../../../shared/agri-plain-object";
 import type { TaggedLayer } from "./components/spatial-candidates";
 import type { JimuMapView } from "jimu-arcgis";
 import { ensureAgriServerIdentityToken, getDetachedQueryLayerForUrl, resolveQueryableServiceUrl } from "../../../gis/feature-layer-data";
-import { AGRI_TABLE_JOIN_FIELD } from "../../../gis/agri-table-data-source";
-import {
-  buildUniqueidUpperEqualsWhere,
-  stripUniqueidBraces,
-} from "../../../data/agri-uniqueid-sql";
+import { stripUniqueidBraces } from "../../../data/agri-uniqueid-sql";
+import { getFieldFeatureByUniqueid } from "../../../gis/field-feature-cache";
 import {
   mapStretch01ToIndexRange,
   sampleIndexFromRgba,
@@ -366,12 +363,7 @@ export const handleGraffRowClick = async (host: GraffMapInteractionHost, record:
       })),
     });
 
-    const uniqueWhere = record.uniqueid
-      ? buildUniqueidUpperEqualsWhere(
-          String(record.uniqueid),
-          AGRI_TABLE_JOIN_FIELD,
-        )
-      : "";
+    const lookupId = record.uniqueid ? String(record.uniqueid) : "";
 
     for (const spatialLayer of spatialLayersForHighlight) {
       if (isStaleClick()) return;
@@ -405,18 +397,14 @@ export const handleGraffRowClick = async (host: GraffMapInteractionHost, record:
       }
       if (isStaleClick()) return;
 
-      if (uniqueWhere && uniqueWhere !== "1=0") {
-        const q = detached.createQuery();
-        q.outFields = ["*"];
-        q.returnGeometry = true;
-        q.num = 1;
-        q.where = uniqueWhere;
+      if (lookupId) {
         try {
-          results = await detached.queryFeatures(q);
+          const found = await getFieldFeatureByUniqueid(detached, lookupId, url);
+          results = found ? ({ features: [found] } as __esri.FeatureSet) : null;
         } catch (err) {
           graffLog("tableRow:query-FAILED", {
             url,
-            where: uniqueWhere,
+            uniqueid: lookupId,
             error: describeThrown(err),
           });
           results = null;
@@ -447,7 +435,7 @@ export const handleGraffRowClick = async (host: GraffMapInteractionHost, record:
       graffLog("tableRow:geometry-NOT-found", {
         uniqueid: uniqueid || null,
         candidateCount: spatialLayersForHighlight.length,
-        where: uniqueWhere || null,
+        lookupId: lookupId || null,
       });
     }
 

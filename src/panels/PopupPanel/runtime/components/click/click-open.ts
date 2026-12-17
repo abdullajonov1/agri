@@ -6,7 +6,7 @@ import type { PopupWidgetHost } from "../../popup-host";
 import type { PopupAttributes } from "../../popup-types";
 import { messageOrString } from "../../popup-type-guards";
 import { AGRI_TABLE_JOIN_FIELD, queryAgriRecordByUniqueId } from "../../../../../gis/agri-table-data-source";
-import { escapeArcGIS } from "../../../../../data/agri-sql";
+import { getFieldFeatureByUniqueid, hasFullFieldFeature } from "../../../../../gis/field-feature-cache";
 import { getAgriLayerMapKey } from "../../../../../gis/feature-layer-data";
 import { agriMapClickDebug, agriMapClickWarn } from "../../../../../gis/agri-map-click-debug";
 import { arcgisEaseInOut } from "../../../../../shared/agri-plain-object";
@@ -65,23 +65,20 @@ export const openPopupForUniqueid = async (host: PopupWidgetHost, uniqueid: stri
       const detached = await host.getDetachedQueryLayer(layer);
       if (isStale()) return;
       const queryTarget = detached || layer;
-      const variants = [clean, `{${clean}}`];
-      for (const v of variants) {
-        const q = queryTarget.createQuery();
-        q.outFields = ["*"];
-        q.returnGeometry = true;
-        q.num = 1;
-        q.where = `${AGRI_TABLE_JOIN_FIELD}='${escapeArcGIS(v)}'`;
-        try {
-          const res = await queryTarget.queryFeatures(q);
-          if (res.features?.[0]) {
-            feature = res.features[0];
-            clickedLayer = layer;
-            break;
-          }
-        } catch {
-          /* try next variant / layer */
+      try {
+        const found = await getFieldFeatureByUniqueid(
+          queryTarget as __esri.FeatureLayer,
+          clean,
+          String(queryTarget.url || layer.url || ""),
+        );
+        if (found) {
+          feature = found;
+          clickedLayer = layer;
         }
+      } catch (err) {
+        agriMapClickWarn("open-by-uniqueid:lookup-failed", {
+          error: messageOrString(err),
+        });
       }
       if (feature) break;
     }
@@ -132,13 +129,14 @@ export const openPopupForUniqueid = async (host: PopupWidgetHost, uniqueid: stri
     }
 
     const outFields = host.getOutFields(liveLayer, oidField);
-    const f =
-      (await host.queryFeatureByObjectIdCached(
-        liveLayer,
-        oidField,
-        oid,
-        outFields,
-      )) || feature;
+    const f = hasFullFieldFeature(feature, outFields)
+      ? feature
+      : (await host.queryFeatureByObjectIdCached(
+          liveLayer,
+          oidField,
+          oid,
+          outFields,
+        )) || feature;
     if (isStale()) return;
 
     if (f.geometry) host.highlightPolygon(f.geometry);

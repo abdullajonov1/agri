@@ -4,6 +4,7 @@ import { canConsumeIndicatorDashboardPack } from "../../../../../data/agri-dashb
 import { getTableStats } from "../../../../../data/agri-table-facts";
 import { queryAgriRecordByUniqueId } from "../../../../../gis/agri-table-data-source";
 import { agriVhIndicatorLog } from "../../../../../gis/agri-debug-log";
+import { getTuriCropLookupKey } from "../../../../../shared/agri-crop-labels";
 import { errorMessage } from "../../../../../shared/agri-plain-object";
 
 const NO_FILTER_EXPRESSIONS = new Set(["", "1=1"]);
@@ -30,10 +31,22 @@ const isSharedEligible = (host: IndicatorWidgetHost): boolean => {
   return !String(host.state.selectedCropType || "").trim() && !!String(host.state.selectedYil || "").trim();
 };
 
+const isRowCropSelected = (host: IndicatorWidgetHost, rowTuri: unknown): boolean => {
+  const { selectedYerToifas, selectedYerToifalari } = host.state;
+  const selected = [selectedYerToifas, ...(selectedYerToifalari || [])]
+    .map((crop) => getTuriCropLookupKey(crop))
+    .filter(Boolean);
+  if (selected.length === 0) return true;
+  return selected.includes(getTuriCropLookupKey(rowTuri));
+};
+
 const resolvePolygonValue = async (host: IndicatorWidgetHost): Promise<number | null> => {
   const row = await queryAgriRecordByUniqueId(host.state.selectedUniqueid);
   if (!row) return null;
   if (!String(row.yil ?? "").startsWith(String(host.state.selectedYil).trim())) return null;
+  // Selected crops: a field of another crop matches no rows in the filtered
+  // query — return its empty total without querying.
+  if (!isRowCropSelected(host, row.turi)) return 0;
   return finiteOrNull(row.maydon);
 };
 

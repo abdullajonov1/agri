@@ -20,6 +20,7 @@ import {
   resolveInitialLanguage,
   type AgriLanguage,
 } from "../../../shared/agri-language";
+import { getTuriCropLookupKey } from "../../../shared/agri-crop-labels";
 import { isStaleMasterFilterEvent } from "../../../shared/agri-indicator-common";
 import {
   finiteMetaNumber,
@@ -32,6 +33,11 @@ import "../../IndicatorPanel/runtime/KadastrIndicator.css";
 function agriLog(_phase: string, _detail?: Record<string, unknown>): void {
   /* no-op */
 }
+
+const isCropSelected = (rowTuri: unknown, selected: string[]): boolean => {
+  const key = getTuriCropLookupKey(rowTuri);
+  return !!key && selected.some((crop) => getTuriCropLookupKey(crop) === key);
+};
 
 interface State {
   value: number | null;
@@ -229,9 +235,11 @@ export default class AgriIndicatorYield extends React.PureComponent<
   private async readSharedYield(): Promise<number | null | undefined> {
     const { yil, viloyat, tuman, turlar, uniqueid, lockedViloyat } = this.state;
     if (uniqueid) {
-      if (turlar.length > 0) return undefined;
       const row = await queryAgriRecordByUniqueId(uniqueid);
       if (!row || !String(row.yil ?? "").startsWith(yil)) return undefined;
+      // Selected crops: the field counts only when its crop is among them,
+      // otherwise the filtered query would return no rows (empty state).
+      if (turlar.length > 0 && !isCropSelected(row.turi, turlar)) return null;
       const yld = row.yld;
       if (yld == null || yld === "") return null;
       const n = Number(yld);
