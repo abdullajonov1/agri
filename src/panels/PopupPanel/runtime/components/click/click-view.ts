@@ -178,6 +178,7 @@ export const onViewClick = async (host: PopupWidgetHost, ev: __esri.ViewClickEve
       regionId: regionFromHit,
       destinations: ["AgriLocalization", "AgriGraff10"],
     });
+    host._mapClickPendingId = hitCleanKey;
     host.notifyGraffPolygonSelection(
       hitUniqueId,
       true,
@@ -272,12 +273,16 @@ export const onViewClick = async (host: PopupWidgetHost, ev: __esri.ViewClickEve
 
     const outFields = host.getOutFields(clickedLayer, oidField);
 
-    const f = await host.queryFeatureByObjectIdCached(
-      clickedLayer,
-      oidField,
-      oid,
-      outFields,
-    );
+    // Point-query hits already carry all fields + geometry; only hitTest
+    // graphics (possibly partial attributes) need the objectid query.
+    const f = queryHitLayer
+      ? g
+      : await host.queryFeatureByObjectIdCached(
+          clickedLayer,
+          oidField,
+          oid,
+          outFields,
+        );
     if (isStale()) return;
     if (!f) {
       host.setState({
@@ -350,6 +355,7 @@ export const onViewClick = async (host: PopupWidgetHost, ev: __esri.ViewClickEve
         regionId: regionFromPoly,
         destinations: ["AgriLocalization", "AgriGraff10"],
       });
+      host._mapClickPendingId = earlyCleanKey;
       host.notifyGraffPolygonSelection(
         earlyNotifyId,
         true,
@@ -613,5 +619,7 @@ export const onViewClick = async (host: PopupWidgetHost, ev: __esri.ViewClickEve
     host.clearHighlight();
     host.notifyGraffPolygonSelection("", false);
     host.restoreExtentBeforeSelection();
+  } finally {
+    if (!isStale()) host._mapClickPendingId = "";
   }
 };

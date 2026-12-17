@@ -97,6 +97,8 @@ export interface PopupWidgetHost {
   closePopup: (opts?: { restoreExtent?: boolean; notifyDeselect?: boolean; }) => void;
   _lastMasterGeoKey: string;
   _activeInspectedUniqueid: string;
+  /** Normalized uniqueid of the map click in flight ('' when none); suppresses the master-filter echo reopen. */
+  _mapClickPendingId: string;
   openPopupForUniqueid: (uniqueid: string, opts?: { zoom?: boolean; notifySelection?: boolean; }) => Promise<void>;
   expandPopup: () => void;
   _clickGeneration: number;

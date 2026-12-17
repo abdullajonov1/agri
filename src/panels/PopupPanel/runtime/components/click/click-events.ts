@@ -64,7 +64,8 @@ export const handleMasterFilterChanged = (host: PopupWidgetHost, event: Event): 
   if (f.polygonMode === true && incomingUnique) {
     host._activeInspectedUniqueid = incomingUnique;
     // Fallback: if selection arrived via hub but popup is still closed, open it.
-    if (!host.state.showPopup) {
+    // Skip the echo of our own map click: click-view is already opening it.
+    if (!host.state.showPopup && incomingUnique !== host._mapClickPendingId) {
       void host.openPopupForUniqueid(incomingUnique, {
         zoom: false,
         notifySelection: false,

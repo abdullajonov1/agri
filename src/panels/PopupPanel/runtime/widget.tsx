@@ -58,6 +58,8 @@ export default class AgriPolygon extends React.PureComponent<
   _extentBeforeSelection: __esri.Extent | null = null;
   /** Currently inspected field uniqueid (map or table via hub). Same-id map click toggles off. */
   _activeInspectedUniqueid: string | null = null;
+  /** Uniqueid of the map click in flight ('' when none). */
+  _mapClickPendingId = "";
   /** Last yil|viloyat|tuman from masterFilterChanged — geography move closes popup. */
   _lastMasterGeoKey = "";
   _isDraggingPopup = false;
@@ -525,7 +527,7 @@ export default class AgriPolygon extends React.PureComponent<
   }
 
   closePopup = (opts?: { restoreExtent?: boolean; notifyDeselect?: boolean }) =>
-    { field.closePopup(asHost(this), opts); };
+    { this._mapClickPendingId = ""; field.closePopup(asHost(this), opts); };
 
   minimizePopup = (): void => { field.minimizePopup(asHost(this)); };
 
