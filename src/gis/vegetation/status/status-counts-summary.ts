@@ -101,13 +101,25 @@ const OUT_STATISTICS = JSON.stringify([
   },
 ]);
 
-async function fetchStatusCounts(where: string): Promise<VegetationLatestStatusCounts> {
+const EMPTY_RESULT: VegetationLatestStatusCounts = { rows: [], startDate: "", endDate: "" };
+const REGION_GROUP_FIELDS = "district_id,crop_id,status_code";
+/** Server page limit: a result this large may be truncated, so it is not trusted. */
+const REGION_ROWS_LIMIT = 2000;
+const REGION_CACHE_NAMESPACE = "status-summary-region";
+
+/** One region's rows by district/crop/status; null when too large to trust. */
+export const statusCountsRegionCache = new Map<string, Promise<AgriAttributes[] | null>>();
+
+async function queryStatusFeatures(
+  where: string,
+  groupBy: string,
+): Promise<AgriAttributes[]> {
   const [esriRequest] = await loadArcGISJSAPIModules(["esri/request"]);
   const res = await esriRequest(`${getAgriServiceUrls().statusCountsYearUrl}/query`, {
     query: {
       f: "json",
       where,
-      groupByFieldsForStatistics: "status_code",
+      groupByFieldsForStatistics: groupBy,
       outStatistics: OUT_STATISTICS,
       returnGeometry: false,
     },
@@ -118,10 +130,69 @@ async function fetchStatusCounts(where: string): Promise<VegetationLatestStatusC
     throw new Error(String(res.data.error.message || "query error"));
   }
   const features: Array<{ attributes?: AgriAttributes }> = res?.data?.features ?? [];
-  if (features.length === 0) throw new Error("no status rows");
-  const rows = mapStatusCountRows(features.map((f) => f.attributes ?? {}));
+  return features.map((f) => f.attributes ?? {});
+}
+
+function toResult(attributes: AgriAttributes[]): VegetationLatestStatusCounts {
+  if (attributes.length === 0) return EMPTY_RESULT;
+  const rows = mapStatusCountRows(attributes);
   if (rows.length === 0) throw new Error("no mapped status rows");
   return { rows, startDate: "", endDate: "" };
+}
+
+async function fetchStatusCounts(where: string): Promise<VegetationLatestStatusCounts> {
+  return toResult(await queryStatusFeatures(where, "status_code"));
+}
+
+async function fetchRegionRows(where: string): Promise<AgriAttributes[] | null> {
+  const attributes = await queryStatusFeatures(where, REGION_GROUP_FIELDS);
+  return attributes.length >= REGION_ROWS_LIMIT ? null : attributes;
+}
+
+function sumRegionRows(
+  rows: AgriAttributes[],
+  params: StatusCountsSummaryParams,
+): VegetationLatestStatusCounts {
+  const crops = new Set((params.cropIds ?? []).map((id) => String(id ?? "").trim()).filter(Boolean));
+  const district = params.district != null ? String(params.district) : null;
+  const byStatus = new Map<number, { field_count_sum: number; area_ha_sum: number }>();
+  for (const row of rows) {
+    if (district !== null && String(row.district_id) !== district) continue;
+    if (crops.size > 0 && !crops.has(String(row.crop_id))) continue;
+    const code = Number(row.status_code);
+    const prev = byStatus.get(code) ?? { field_count_sum: 0, area_ha_sum: 0 };
+    byStatus.set(code, {
+      field_count_sum: prev.field_count_sum + (Number(row.field_count_sum) || 0),
+      area_ha_sum: prev.area_ha_sum + (Number(row.area_ha_sum) || 0),
+    });
+  }
+  const attributes = Array.from(byStatus.entries())
+    .sort(([a], [b]) => a - b)
+    .map(([status_code, sums]) => ({ status_code, ...sums }));
+  return toResult(attributes);
+}
+
+async function queryFromRegionRows(
+  params: StatusCountsSummaryParams,
+): Promise<VegetationLatestStatusCounts | null> {
+  const regionWhere = buildStatusCountsWhere({ year: params.year, region: params.region });
+  if (regionWhere === null || regionWhere === ACCESS_NONE) return null;
+  const rows = await rememberAsync({
+    memory: statusCountsRegionCache,
+    namespace: REGION_CACHE_NAMESPACE,
+    key: regionWhere,
+    factory: () => fetchRegionRows(regionWhere),
+  });
+  return rows === null ? null : sumRegionRows(rows, params);
+}
+
+async function queryExact(where: string): Promise<VegetationLatestStatusCounts> {
+  return rememberAsync({
+    memory: statusCountsSummaryCache,
+    namespace: LOG_CACHE_NAMESPACE,
+    key: where,
+    factory: () => fetchStatusCounts(where),
+  });
 }
 
 export async function queryStatusCountsSummary(
@@ -129,14 +200,10 @@ export async function queryStatusCountsSummary(
 ): Promise<VegetationLatestStatusCounts | null> {
   const where = buildStatusCountsWhere(params);
   if (where === null) return null;
-  if (where === ACCESS_NONE) return { rows: [], startDate: "", endDate: "" };
+  if (where === ACCESS_NONE) return EMPTY_RESULT;
   try {
-    const result = await rememberAsync({
-      memory: statusCountsSummaryCache,
-      namespace: LOG_CACHE_NAMESPACE,
-      key: where,
-      factory: () => fetchStatusCounts(where),
-    });
+    const fromRegion = params.region != null ? await queryFromRegionRows(params) : null;
+    const result = fromRegion ?? (await queryExact(where));
     const totalAreaHa = result.rows.reduce((sum, r) => sum + r.areaHa, 0);
     agroV5Log(
       "status-summary:ok",
