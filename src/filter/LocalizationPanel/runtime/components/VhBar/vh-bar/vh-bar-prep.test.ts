@@ -222,12 +222,26 @@ describe("vh-bar-prep", () => {
 
     test("finished bars are computed again after a user action", async () => {
       const exec = jest.fn(() => Promise.resolve(BAR));
+      let key = "a";
+      const host = makeFakeHost({ makeVhBarComputeKey: () => key, executeComputeVhBarData: exec });
+      await computeVhBarData(host);
+      key = "b";
+      await computeVhBarData(host);
+      setAgriCacheOn(false);
+      resetResultCachesIfOff();
+      key = "a";
+      await computeVhBarData(host);
+      expect(exec).toHaveBeenCalledTimes(3);
+    });
+
+    test("the bar on screen is kept: choosing a status does not load it again", async () => {
+      const exec = jest.fn(() => Promise.resolve(BAR));
       const host = makeFakeHost({ makeVhBarComputeKey: () => "k", executeComputeVhBarData: exec });
       await computeVhBarData(host);
       setAgriCacheOn(false);
       resetResultCachesIfOff();
       await computeVhBarData(host);
-      expect(exec).toHaveBeenCalledTimes(2);
+      expect(exec).toHaveBeenCalledTimes(1);
     });
 
     test("status id lists are dropped, but not while a status is selected", () => {

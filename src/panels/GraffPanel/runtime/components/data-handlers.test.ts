@@ -48,6 +48,9 @@ const makeLayer = (over: Partial<FakeLayer> = {}): FakeLayer => ({
   queryFeatureCount: jest.fn(() => Promise.resolve(0)),
   ...over,
 });
+const rowsOf = (n: number): { features: Array<{ attributes: Record<string, unknown> }> } => ({
+  features: Array.from({ length: n }, (_, i) => ({ attributes: { OID: i + 1, uniqueid: `u${i + 1}` } })),
+});
 const asLayer = (l: FakeLayer): __esri.FeatureLayer => l as unknown as __esri.FeatureLayer;
 
 const wired = (state: Partial<AgriGraffWidgetState> = {}, extra: Record<string, unknown> = {}): GraffWidgetHost =>
@@ -400,12 +403,14 @@ describe("fetchData", () => {
       .mockImplementationOnce(() => Promise.resolve(40))
       .mockImplementationOnce(() => Promise.reject(new Error("c")))
       .mockImplementation(() => Promise.resolve(40));
-    const layer = makeLayer({ queryFeatureCount: count });
+    const layer = makeLayer({ queryFeatureCount: count, queryFeatures: jest.fn(() => Promise.resolve(rowsOf(10))) });
     const host = wired(connectedTable({ featureLayer: asLayer(layer) }), { _pendingScrollUniqueid: null });
     asMock(host.buildWhereClause).mockImplementation(() => "a");
     await dh.fetchData(host);
     asMock(host.buildWhereClause).mockImplementation(() => "b");
     await dh.fetchData(host);
+    expect(host.state.records).toHaveLength(10);
+    expect(host.state.totalRecordCount).toBe(0);
     await dh.fetchData(host);
     expect(count).toHaveBeenCalledTimes(3);
   });
@@ -438,24 +443,30 @@ describe("fetchData", () => {
     expect(host.state.totalRecordCount).toBe(42);
   });
   test("a farmer filter counts with a query, not the facts", async () => {
-    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(7)) });
+    const layer = makeLayer({
+      queryFeatureCount: jest.fn(() => Promise.resolve(17)),
+      queryFeatures: jest.fn(() => Promise.resolve(rowsOf(10))),
+    });
     const host = wired(connectedTable({ featureLayer: asLayer(layer), farmerInn: "123" }), { _pendingScrollUniqueid: null });
     await dh.fetchData(host);
     expect(mockFacts).not.toHaveBeenCalled();
     expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
-    expect(host.state.totalRecordCount).toBe(7);
+    expect(host.state.totalRecordCount).toBe(17);
   });
   test("repeated fetchData with unchanged inputs shares one page query", async () => {
-    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(5)) });
+    const layer = makeLayer({
+      queryFeatureCount: jest.fn(() => Promise.resolve(15)),
+      queryFeatures: jest.fn(() => Promise.resolve(rowsOf(10))),
+    });
     const host = wired(connectedTable({ featureLayer: asLayer(layer) }), { _pendingScrollUniqueid: null });
     await Promise.all([dh.fetchData(host), dh.fetchData(host), dh.fetchData(host)]);
     expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
     expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
-    expect(host.state.totalRecordCount).toBe(5);
+    expect(host.state.totalRecordCount).toBe(15);
     expect(host.state.loading).toBe(false);
   });
   test("sorting and paging still query the new page", async () => {
-    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(95)) });
+    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(95)), queryFeatures: jest.fn(() => Promise.resolve(rowsOf(10))) });
     const host = wired(connectedTable({ featureLayer: asLayer(layer) }), { _pendingScrollUniqueid: null });
     await dh.fetchData(host);
     host.setState({ currentPage: 2 });
@@ -463,6 +474,7 @@ describe("fetchData", () => {
     (host as unknown as { getTableOrderByFields: () => string[] }).getTableOrderByFields = (): string[] => ["maydon DESC"];
     await dh.fetchData(host);
     expect(layer.queryFeatures).toHaveBeenCalledTimes(3);
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
   });
   test("a failed page query is not cached", async () => {
     const queryFeatures = jest.fn()
@@ -557,7 +569,7 @@ describe("fetchData", () => {
       mockFarmerFields.mockResolvedValue([farmerRow(1, null), farmerRow(2, 3)]);
       const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(2)) });
       await dh.fetchData(farmerHost(layer));
-      expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+      expect(layer.queryFeatureCount).not.toHaveBeenCalled();
       expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
     });
     test("vh, crop filter, free text, other order or failure use the server", async () => {
@@ -781,19 +793,19 @@ describe("table count and page cache switch", () => {
   const setup = (): { layer: FakeLayer; host: GraffWidgetHost } => {
     const layer = makeLayer({
       queryFeatureCount: jest.fn(() => Promise.resolve(5)),
-      queryFeatures: jest.fn(() => Promise.resolve({ features: [{ attributes: { OID: 1, uniqueid: "u1" } }] })),
+      queryFeatures: jest.fn(() => Promise.resolve(rowsOf(10))),
     });
     return { layer, host: wired({ connectionStatus: "connected", viewMode: "table", regionalFilters: reg({ yil: "2024" }), featureLayer: asLayer(layer) }) };
   };
 
-  test("cache off: a reset makes the next fetch ask the server again", async () => {
+  test("cache off: a reset asks for the page again but keeps the total on screen", async () => {
     setAgriCacheOn(false);
     const { layer, host } = setup();
     await dh.fetchData(host);
     expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
     resetResultCachesIfOff();
     await dh.fetchData(host);
-    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(2);
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
     expect(layer.queryFeatures).toHaveBeenCalledTimes(2);
   });
 
@@ -804,5 +816,100 @@ describe("table count and page cache switch", () => {
     await dh.fetchData(host);
     expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
     expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("table total", () => {
+  beforeEach(() => {
+    mockFacts.mockReset();
+    mockFacts.mockResolvedValue(null);
+  });
+  afterEach(() => setAgriCacheOn(true));
+  const open = (layer: FakeLayer, where = "status IN (1)"): GraffWidgetHost =>
+    wired(
+      { connectionStatus: "connected", viewMode: "table", regionalFilters: reg({ yil: "2024" }), featureLayer: asLayer(layer) },
+      { _pendingScrollUniqueid: null, buildWhereClause: jest.fn((): string => where) },
+    );
+  const pageReturning = (n: number): jest.Mock => jest.fn(() => Promise.resolve(rowsOf(n)));
+
+  test("a short first page is the total and sends no count", async () => {
+    const layer = makeLayer({ queryFeatures: pageReturning(7) });
+    const host = open(layer);
+    await dh.fetchData(host);
+    expect(layer.queryFeatureCount).not.toHaveBeenCalled();
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(host.state.totalRecordCount).toBe(7);
+  });
+  test("a full first page sends one count after the page", async () => {
+    const layer = makeLayer({ queryFeatures: pageReturning(10), queryFeatureCount: jest.fn(() => Promise.resolve(64)) });
+    const host = open(layer);
+    await dh.fetchData(host);
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(host.state.totalRecordCount).toBe(64);
+    expect(host.state.records).toHaveLength(10);
+  });
+  test("page 2, sort and a field jump reuse the total of the same where", async () => {
+    const layer = makeLayer({ queryFeatures: pageReturning(10), queryFeatureCount: jest.fn(() => Promise.resolve(64)) });
+    const host = open(layer);
+    await dh.fetchData(host);
+    host.setState({ currentPage: 2 });
+    await dh.fetchData(host, { preservePage: true });
+    (host as unknown as { getTableOrderByFields: () => string[] }).getTableOrderByFields = (): string[] => ["maydon DESC"];
+    await dh.fetchData(host);
+    (host as unknown as { _pendingScrollUniqueid: string | null })._pendingScrollUniqueid = "u3";
+    (host as unknown as { resolveTablePageForUniqueid: () => Promise<number> }).resolveTablePageForUniqueid = (): Promise<number> => Promise.resolve(5);
+    await dh.fetchData(host);
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+    expect(host.state.totalRecordCount).toBe(64);
+    expect(host.state.currentPage).toBe(5);
+  });
+  test("the remembered total survives the cache switch being off", async () => {
+    setAgriCacheOn(false);
+    const layer = makeLayer({ queryFeatures: pageReturning(10), queryFeatureCount: jest.fn(() => Promise.resolve(64)) });
+    const host = open(layer);
+    await dh.fetchData(host);
+    resetResultCachesIfOff();
+    host.setState({ currentPage: 2 });
+    await dh.fetchData(host, { preservePage: true });
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+  });
+  test("a changed where gets a new total", async () => {
+    const count = jest.fn().mockResolvedValueOnce(64).mockResolvedValueOnce(30);
+    const layer = makeLayer({ queryFeatures: pageReturning(10), queryFeatureCount: count });
+    const host = open(layer, "a");
+    await dh.fetchData(host);
+    asMock(host.buildWhereClause).mockImplementation(() => "b");
+    await dh.fetchData(host);
+    expect(count).toHaveBeenCalledTimes(2);
+    expect(host.state.totalRecordCount).toBe(30);
+  });
+  test("a failed count still shows the rows and is asked again next time", async () => {
+    const count = jest.fn().mockRejectedValueOnce(new Error("c")).mockResolvedValueOnce(64);
+    const layer = makeLayer({ queryFeatures: pageReturning(10), queryFeatureCount: count });
+    const host = open(layer);
+    await dh.fetchData(host);
+    expect(host.state.records).toHaveLength(10);
+    expect(host.state.error).toBeNull();
+    host.setState({ currentPage: 2 });
+    await dh.fetchData(host, { preservePage: true });
+    expect(count).toHaveBeenCalledTimes(2);
+    expect(host.state.totalRecordCount).toBe(64);
+  });
+  test("a wanted page beyond the end ends on the last page", async () => {
+    const layer = makeLayer({ queryFeatures: pageReturning(4), queryFeatureCount: jest.fn(() => Promise.resolve(34)) });
+    const host = open(layer);
+    host.setState({ currentPage: 9 });
+    await dh.fetchData(host, { preservePage: true });
+    expect(host.state.currentPage).toBe(4);
+    expect(host.state.totalRecordCount).toBe(34);
+  });
+  test("geography-only filters take the total from the facts", async () => {
+    mockFacts.mockResolvedValue({ count: 42 });
+    const layer = makeLayer({ queryFeatures: pageReturning(10) });
+    const host = open(layer, "yil=2024");
+    await dh.fetchData(host);
+    expect(layer.queryFeatureCount).not.toHaveBeenCalled();
+    expect(host.state.totalRecordCount).toBe(42);
   });
 });

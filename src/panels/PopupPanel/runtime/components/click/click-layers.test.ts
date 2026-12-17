@@ -1,4 +1,5 @@
 import { makePopupHost } from "../../__test-utils__/popup-host-stub";
+import { clearFieldFeatureCache, getFieldFeatureByUniqueid } from "../../../../../gis/field-feature-cache";
 import type { PopupWidgetHost } from "../../popup-host";
 import type { AgriLayerLike } from "../../popup-types";
 
@@ -300,6 +301,17 @@ describe("click-layers: resolveClickFeatureAt", () => {
     expect(res).toEqual({ graphic: feature, queryHitLayer: layer });
     expect(q).toMatchObject({ geometry: geom, spatialRelationship: "intersects", outFields: ["*"], returnGeometry: true, num: 1, where: "tuman=5" });
     expect(restore).toHaveBeenCalledTimes(1);
+  });
+
+  test("remembers the clicked field for later lookups by id", async () => {
+    clearFieldFeatureCache();
+    const feature = asGraphic({ attributes: { uniqueid: "u1" }, geometry: { type: "polygon" } });
+    const queryFeatures = jest.fn(() => Promise.resolve({ features: [feature] }));
+    const detached = asLayer({ url: "https://svc/MapServer/3", layerId: 3, createQuery: () => ({}), queryFeatures });
+    const { host } = build({ getDetachedQueryLayer: jest.fn(() => Promise.resolve(detached)) });
+    await resolveClickFeatureAt(host, ev, view, [live()]);
+    expect(await getFieldFeatureByUniqueid(detached, "U1")).toBe(feature);
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
   });
 
   test("queries live layer when no detached client and repairs drift", async () => {

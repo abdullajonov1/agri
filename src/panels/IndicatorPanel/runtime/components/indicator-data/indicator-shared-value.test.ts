@@ -5,6 +5,12 @@ jest.mock("../../../../../gis/agri-table-data-source", () => ({
 const mockStats = jest.fn();
 jest.mock("../../../../../data/agri-table-facts", () => ({
   getTableStats: (f: unknown): unknown => mockStats(f),
+  resolveTableScope: (f: unknown): unknown => mockScope(f),
+}));
+const mockScope = jest.fn();
+const mockStatusSummary = jest.fn();
+jest.mock("../../../../../gis/vegetation/status/status-counts-summary", () => ({
+  queryStatusCountsSummary: (p: unknown): unknown => mockStatusSummary(p),
 }));
 jest.mock("../../../../../gis/agri-debug-log", () => ({ agriVhIndicatorLog: jest.fn() }));
 
@@ -86,6 +92,42 @@ describe("resolveSharedIndicatorValue", () => {
   it("falls back when VH is active but the bar area is missing", async () => {
     expect(await run({ selectedVegetationStatus: "4-Past" }, sumCfg, null)).toBeNull();
     expect(mockStats).not.toHaveBeenCalled();
+  });
+
+  describe("status picked before the crop (the bar is not crop-scoped)", () => {
+    const state = { selectedVegetationStatus: "3-O'rta", selectedViloyat: "J", selectedTuman: "G", selectedYerToifalari: ["Bug'doy"] };
+    const runVh = async (isYearSummary: boolean): Promise<number | null> => {
+      const { host } = makeIndicatorHost({ selectedYil: "2026", ...state }, sumCfg, {
+        _vhStatusAreaHa: null,
+        _vhIsYearSummary: isYearSummary,
+      });
+      return resolveSharedIndicatorValue(host);
+    };
+
+    beforeEach(() => {
+      mockScope.mockResolvedValue({ year: "2026", region: 1708, district: 1708209, cropIds: ["6"] });
+      mockStatusSummary.mockResolvedValue({ rows: [{ ndvi_status: "orta", areaHa: 29316 }], startDate: "", endDate: "" });
+    });
+
+    it("takes the total from the shared status summary", async () => {
+      expect(await runVh(true)).toBe(29316);
+      expect(mockStatusSummary).toHaveBeenCalledWith({ year: 2026, region: 1708, district: 1708209, cropIds: ["6"] });
+      expect(mockStats).not.toHaveBeenCalled();
+    });
+
+    it("a status without fields is 0, not a query", async () => {
+      mockStatusSummary.mockResolvedValue({ rows: [{ ndvi_status: "past", areaHa: 5 }], startDate: "", endDate: "" });
+      expect(await runVh(true)).toBe(0);
+    });
+
+    it("is not used for a locked day or a farmer, nor when the summary is unavailable", async () => {
+      expect(await runVh(false)).toBeNull();
+      expect(mockStatusSummary).not.toHaveBeenCalled();
+      mockStatusSummary.mockResolvedValue(null);
+      expect(await runVh(true)).toBeNull();
+      mockScope.mockResolvedValue(null);
+      expect(await runVh(true)).toBeNull();
+    });
   });
 
   it("falls back for VH with a polygon selected", async () => {

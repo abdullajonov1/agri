@@ -407,7 +407,8 @@ describe("graff-search-service", () => {
       expect(host.state.viloyat).toBe("Andijon");
       expect(host.state.tuman).toBe("Asaka");
       expect(host.state.selectedFarmerInn).toBe("111");
-      expect(jest.mocked(host.emitGraffTableSearchChanged)).toHaveBeenCalledWith("111");
+      // The broadcast carries the farmer; an early table search would ask for the whole country.
+      expect(jest.mocked(host.emitGraffTableSearchChanged)).not.toHaveBeenCalled();
       expect(jest.mocked(host.applyFarmerSearchSelection)).toHaveBeenCalledWith("111");
     });
 
@@ -423,6 +424,10 @@ describe("graff-search-service", () => {
       expect(host._preFarmerSearchGeo).toEqual({ viloyat: "X", tuman: "" });
       expect(host._farmerSearchApplying).toBe(false);
       expect(jest.mocked(host.broadcastFilterState)).toHaveBeenCalled();
+      expect(jest.mocked(host.emitGraffTableSearchChanged)).toHaveBeenCalledWith("Ali");
+      expect(jest.mocked(host.broadcastFilterState).mock.invocationCallOrder[0]).toBeLessThan(
+        jest.mocked(host.emitGraffTableSearchChanged).mock.invocationCallOrder[0],
+      );
       expect(jest.mocked(host.applyMapFiltersOptimized)).toHaveBeenCalledWith({ mode: "selection", reason: "ndvi" });
     });
   });

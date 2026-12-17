@@ -210,6 +210,16 @@ describe("handleMasterFilterChanged VH status area", () => {
     expect(host._vhStatusAreaHa).toBeNull();
   });
 
+  test("knows whether the yearly status applies (no farmer, no locked day)", () => {
+    const host = make();
+    send(host, {});
+    expect(host._vhIsYearSummary).toBe(true);
+    send(host, { farmerInn: "123" });
+    expect(host._vhIsYearSummary).toBe(false);
+    send(host, { ndviDateLocked: true });
+    expect(host._vhIsYearSummary).toBe(false);
+  });
+
   test("keeps the area when crops are selected and the bar is filtered by crop", () => {
     const host = make();
     send(host, { turlar: ["a"], filterVhBarByCrop: true });

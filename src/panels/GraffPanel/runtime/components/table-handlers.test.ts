@@ -7,6 +7,12 @@ jest.mock("../../../../data/agri-table-facts", () => ({
   resolveTableScope: (f: unknown): unknown => mockScope(f),
 }));
 
+const mockFarmerFields = jest.fn();
+jest.mock("../../../../data/agri-farmer-fields", () => ({
+  getFarmerFields: (p: unknown): unknown => mockFarmerFields(p),
+  FARMER_FIELD_OUT_FIELDS: ["uniqueid", "objectid", "maydon"],
+}));
+
 import type { GraffWidgetHost } from "../graff-host";
 import type { AgriGraffWidgetState, RecordData } from "../graff-state";
 import {
@@ -147,6 +153,8 @@ describe("resolveTablePageForUniqueid", () => {
     mockRecord.mockReset();
     mockRecord.mockResolvedValue(null);
     mockScope.mockReset();
+    mockFarmerFields.mockReset();
+    mockFarmerFields.mockRejectedValue(new Error("not loaded"));
     mockScope.mockResolvedValue({ year: "2024", region: 1727, district: null, cropIds: [] });
   });
 
@@ -205,51 +213,53 @@ describe("resolveTablePageForUniqueid", () => {
     expect(where).toContain("maydon > 2.5");
   });
 
-  test("maydon sort: NULL areas sorted first are counted before every value", async () => {
-    const { layer, queryFeatureCount } = makeLayer(
-      [
-        { features: [{ attributes: { objectid: 5, maydon: 2.5 } }] },
-        { features: [{ attributes: { maydon: null } }] },
-      ],
+  test("maydon sort, largest first: empty areas come first (PostgreSQL), without a probe query", async () => {
+    const { layer, queryFeatures, queryFeatureCount } = makeLayer(
+      [{ features: [{ attributes: { objectid: 5, maydon: 2.5 } }] }],
       0,
     );
     const host = makeHost({ featureLayer: layer, tableSort: { column: "maydon", order: "desc" } });
     await resolveTablePageForUniqueid(host, "U");
-    const where = (queryFeatureCount.mock.calls[0] as Array<{ where: string }>)[0].where;
-    expect(where).toBe(
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
+    expect((queryFeatureCount.mock.calls[0] as Array<{ where: string }>)[0].where).toBe(
       "(year=2024) AND (maydon IS NULL OR maydon > 2.5 OR (maydon = 2.5 AND objectid < 5))",
     );
   });
 
   test("maydon sort: a row without area is placed inside the NULL block", async () => {
-    const last = makeLayer(
-      [
-        { features: [{ attributes: { objectid: 9, maydon: null } }] },
-        { features: [{ attributes: { maydon: 4 } }] },
-      ],
-      0,
-    );
-    await resolveTablePageForUniqueid(
-      makeHost({ featureLayer: last.layer, tableSort: { column: "maydon", order: "asc" } }),
-      "U",
-    );
-    expect((last.queryFeatureCount.mock.calls[0] as Array<{ where: string }>)[0].where).toBe(
+    const whereFor = async (order: "asc" | "desc"): Promise<string> => {
+      const { layer, queryFeatureCount } = makeLayer(
+        [{ features: [{ attributes: { objectid: 9, maydon: null } }] }],
+        0,
+      );
+      await resolveTablePageForUniqueid(
+        makeHost({ featureLayer: layer, tableSort: { column: "maydon", order } }),
+        "U",
+      );
+      return (queryFeatureCount.mock.calls[0] as Array<{ where: string }>)[0].where;
+    };
+    expect(await whereFor("asc")).toBe(
       "(year=2024) AND (maydon IS NOT NULL OR (maydon IS NULL AND objectid < 9))",
     );
-    const first = makeLayer(
-      [
-        { features: [{ attributes: { objectid: 9, maydon: null } }] },
-        { features: [{ attributes: { maydon: null } }] },
-      ],
-      0,
+    expect(await whereFor("desc")).toBe("(year=2024) AND (maydon IS NULL AND objectid < 9)");
+  });
+
+  test("a picked farmer's field is found in the loaded rows, without a query", async () => {
+    mockFarmerFields.mockResolvedValue(
+      Array.from({ length: 25 }, (_, i) => ({
+        uniqueid: `u${i + 1}`,
+        attributes: { uniqueid: `u${i + 1}`, objectid: i + 1, maydon: i },
+      })),
     );
-    await resolveTablePageForUniqueid(
-      makeHost({ featureLayer: first.layer, tableSort: { column: "maydon", order: "asc" } }),
-      "U",
-    );
-    expect((first.queryFeatureCount.mock.calls[0] as Array<{ where: string }>)[0].where).toBe(
-      "(year=2024) AND (maydon IS NULL AND objectid < 9)",
-    );
+    const { layer, queryFeatures, queryFeatureCount } = makeLayer([], 0);
+    const state = { featureLayer: layer, regionalFilters: filtered, farmerInn: "1", searchText: "1" };
+    const orders = (order: string[]): Record<string, unknown> => ({ getTableOrderByFields: (): string[] => order });
+    await expect(resolveTablePageForUniqueid(makeHost(state, orders(["objectid"])), "U12")).resolves.toBe(2);
+    await expect(
+      resolveTablePageForUniqueid(makeHost(state, orders(["maydon DESC", "objectid ASC"])), "U1"),
+    ).resolves.toBe(3);
+    expect(queryFeatures).not.toHaveBeenCalled();
+    expect(queryFeatureCount).not.toHaveBeenCalled();
   });
 
   test("fallback: id outside filter returns null; inside filter works", async () => {

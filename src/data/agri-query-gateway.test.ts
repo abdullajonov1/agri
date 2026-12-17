@@ -86,6 +86,16 @@ describe("agri-query-gateway", () => {
     });
   });
 
+  test("resultType is set on the query and is part of the key", async () => {
+    const layer = makeLayer();
+    await Promise.all([
+      dedupedQueryFeatures(layer, { where: "a=1", resultType: "standard" }),
+      dedupedQueryFeatures(layer, { where: "a=1" }),
+    ]);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(2);
+    expect(layer.queries.some((q: Record<string, unknown>) => q.resultType === "standard")).toBe(true);
+  });
+
   test("a finished query is not reused (in-flight only)", async () => {
     const layer = makeLayer();
     await dedupedQueryFeatures(layer, { where: "a=1" });

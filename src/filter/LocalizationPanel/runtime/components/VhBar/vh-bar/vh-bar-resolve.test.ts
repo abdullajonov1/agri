@@ -103,10 +103,21 @@ describe("resolveVhMapUniqueIds", () => {
     expect(idsMock.mock.calls.map((c) => c[0].date)).toEqual(["2025-06-01", "2025-04-01"]);
   });
 
-  test("crop-scoped empty result falls back to status-wide ids", async () => {
+  test("year summary: no field of the crop has this status, so nothing more is asked", async () => {
     idsMock.mockImplementation(async (q: IdQuery) => (q.cropIds ? [] : ["wide"]));
     const host = resolveHost({
       state: { ndviDateOptions: ["2025-06-01"] },
+      getCropIdsForVhUniqueIdScope: () => ["7"],
+      getChartFilterFlags: () => ({ filterPieByVh: false, filterVhBarByCrop: true }),
+    });
+    await expect(resolveVhMapUniqueIds(host)).resolves.toEqual([]);
+    expect(idsMock.mock.calls.every((c) => c[0].cropIds?.includes("7"))).toBe(true);
+  });
+
+  test("locked day (raw data): crop-scoped empty result falls back to status-wide ids", async () => {
+    idsMock.mockImplementation(async (q: IdQuery) => (q.cropIds ? [] : ["wide"]));
+    const host = resolveHost({
+      state: { ndviDate: "2025-06-01", ndviDateLocked: true, ndviDateOptions: ["2025-06-01"] },
       getCropIdsForVhUniqueIdScope: () => ["7"],
       getChartFilterFlags: () => ({ filterPieByVh: false, filterVhBarByCrop: true }),
     });

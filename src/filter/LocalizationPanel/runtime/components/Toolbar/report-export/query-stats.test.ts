@@ -40,6 +40,7 @@ const mockTable = fakeLayer(
       attributes: {
         viloyat: "Jizzax viloyati",
         region: 8,
+        turi: "Bug'doy",
         land_type: "Asosiy",
         sum_m: 95,
       },
@@ -48,6 +49,7 @@ const mockTable = fakeLayer(
       attributes: {
         viloyat: "Jizzax viloyati",
         region: 8,
+        turi: "Bug'doy",
         land_type: "Lalmi",
         sum_m: 84,
       },
@@ -118,6 +120,12 @@ jest.mock("../../../../../../gis/agri-table-data-source", () => ({
 jest.mock("../../../../../../shared/agri-access-config", () => ({
   combineAccessWhereIfFieldsExist: (where: string) => where,
 }));
+jest.mock("../../../../../../data/agri-geo-directory", () => ({
+  getKnownGeoRows: async () => mockMappings,
+}));
+jest.mock("../../../../../../data/agri-table-facts", () => ({
+  ensureDistrictRows: async () => undefined,
+}));
 jest.mock("../../../../../../gis/agri-reserve-land-data-source", () => ({
   getAgriReserveLandLayer: async () => ({ layer: mockReserve.layer }),
 }));
@@ -150,6 +158,7 @@ const mockCropPlan = fakeLayer(
         attributes: {
           region: "Jizzax viloyati",
           region_id: 8,
+          plant_name: "Paxta",
           sum_m: 120,
         },
       },
@@ -157,6 +166,7 @@ const mockCropPlan = fakeLayer(
         attributes: {
           region: "Sirdaryo viloyati",
           region_id: 24,
+          plant_name: "Paxta",
           sum_m: 45,
         },
       },
@@ -171,8 +181,7 @@ jest.mock("../../../../../../gis/agri-crop-plan-data-source", () => ({
 import {
   mergeEhtimoliyIntoCrops,
   mergePlanIntoCrops,
-  queryGallaAreas,
-  queryOzuqaAreas,
+  queryMonitoringAreas,
   queryPlanAreas,
   queryReserveAreas,
   resolveReserveCropColumn,
@@ -186,20 +195,23 @@ describe("report queries follow the layer schema", () => {
   });
 
   test("galla splits asosiy / lalmi by land_type", async () => {
-    const rows = await queryGallaAreas({ yil: "2026", viloyat: "" });
+    mockTable.queries.length = 0;
+    const { galla: rows } = await queryMonitoringAreas({ yil: "2026", viloyat: "" });
     expect(rows).toEqual([
       { key: reportPlaceKey("Jizzax"), area: 179, asosiy: 95, lalmi: 84, reja: 0, ehtimoliy: 0 },
     ]);
     const q = mockTable.queries[0];
     expect(q.where).toContain("yil LIKE '2026%'");
     expect(q.groupByFieldsForStatistics).toEqual(
-      expect.arrayContaining(["viloyat", "region", "land_type"]),
+      expect.arrayContaining(["viloyat", "region", "land_type", "turi"]),
     );
+    expect(mockTable.queries).toHaveLength(1);
   });
 
   test("plan areas use year= and plant_name; group by region name", async () => {
     mockCropPlan.queries.length = 0;
-    const rows = await queryPlanAreas({ yil: "2025", viloyat: "" }, ["paxta"]);
+    const { paxta: rows } = await queryPlanAreas({ yil: "2025", viloyat: "" });
+    expect(mockCropPlan.queries).toHaveLength(1);
     expect(rows).toEqual([
       { key: reportPlaceKey("Jizzax"), area: 120 },
       { key: reportPlaceKey("Sirdaryo"), area: 45 },
@@ -210,7 +222,7 @@ describe("report queries follow the layer schema", () => {
     expect(dataQ.where).toMatch(/year\s*=\s*2025/);
     expect(dataQ.where).toMatch(/plant_name/i);
     expect(dataQ.groupByFieldsForStatistics).toEqual(
-      expect.arrayContaining(["region", "region_id"]),
+      expect.arrayContaining(["region", "region_id", "plant_name"]),
     );
   });
 
@@ -226,7 +238,7 @@ describe("report queries follow the layer schema", () => {
 
   test("ozuqa query filters turi and merge fills ehtimoliy", async () => {
     mockTable.queries.length = 0;
-    await queryOzuqaAreas({ yil: "2026", viloyat: "" });
+    await queryMonitoringAreas({ yil: "2026", viloyat: "" });
     expect(mockTable.queries[0].where).toMatch(/ozuqa|Озуқа|Fodder/i);
     const merged = mergeEhtimoliyIntoCrops(
       [{ key: reportPlaceKey("Jizzax"), area: 10, asosiy: 10, lalmi: 0, reja: 0, ehtimoliy: 0 }],
@@ -246,9 +258,8 @@ describe("report queries follow the layer schema", () => {
         byCrop: { makka: 3, bugdoy: 14 },
       },
     ]);
-    const dataQuery = mockReserve.queries.find((q) =>
-      String(q.where || "").includes("yil"),
-    );
+    expect(mockReserve.queries).toHaveLength(1);
+    const dataQuery = mockReserve.queries[0];
     expect(dataQuery.groupByFieldsForStatistics).toEqual([
       "region",
       "turi",

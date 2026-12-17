@@ -2,6 +2,7 @@ import {
   clearFieldFeatureCache,
   getFieldFeatureByUniqueid,
   hasFullFieldFeature,
+  rememberFieldFeature,
 } from "./field-feature-cache";
 import { resetResultCachesIfOff, setAgriCacheOn } from "../shared/agri-cache-switch";
 
@@ -47,6 +48,22 @@ describe("getFieldFeatureByUniqueid", () => {
     expect(await getFieldFeatureByUniqueid(layer, "abc")).toBe(feat);
     expect(wheres).toHaveLength(2);
     expect(wheres[1]).toContain("UPPER(uniqueid)=UPPER('{abc}')");
+  });
+
+  test("a field found by a map click is not looked up again", async () => {
+    const clicked = { ...feat, attributes: { objectid: 1, uniqueid: "{ABC}" } } as unknown as __esri.Graphic;
+    const { layer, wheres } = makeLayer(() => [feat]);
+    rememberFieldFeature(layer, clicked);
+    expect(await getFieldFeatureByUniqueid(layer, "abc")).toBe(clicked);
+    expect(wheres).toEqual([]);
+  });
+
+  test("a click result without geometry or uniqueid is not remembered", async () => {
+    const { layer, wheres } = makeLayer(() => [feat]);
+    rememberFieldFeature(layer, { attributes: { uniqueid: "abc" } } as unknown as __esri.Graphic);
+    rememberFieldFeature(layer, feat as unknown as __esri.Graphic);
+    await getFieldFeatureByUniqueid(layer, "abc");
+    expect(wheres).toHaveLength(1);
   });
 
   test("empty results are not cached", async () => {

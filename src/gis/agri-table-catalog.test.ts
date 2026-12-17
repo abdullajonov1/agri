@@ -112,4 +112,66 @@ describe("agri table catalog", () => {
   });
 });
 
+describe("agri table catalog turi values per year", () => {
+  const turiRows: Attrs[] = [
+    { yil: "2026", region: 1, viloyat: "A", turi: "Пахта", crop_id: 2, ha: 1, yld_sum: 1, yld_cnt: 1, n: 1 },
+    { yil: "2026", region: 2, viloyat: "B", turi: "Bug'doy", crop_id: 3, ha: 1, yld_sum: 1, yld_cnt: 1, n: 1 },
+    { yil: "2026", region: 2, viloyat: "B", turi: "Bug\u2019doy ", crop_id: 3, ha: 1, yld_sum: 1, yld_cnt: 1, n: 1 },
+    { yil: "2026", region: 1, viloyat: "A", turi: "Пахта", crop_id: 2, ha: 1, yld_sum: 1, yld_cnt: 1, n: 1 },
+    { yil: "2025", region: 1, viloyat: "A", turi: "Sholi", crop_id: 4, ha: 1, yld_sum: 1, yld_cnt: 1, n: 1 },
+  ];
+
+  test("keeps the raw spellings of one year, all regions, without a query", async () => {
+    const layer = useLayer(turiRows);
+    const m = loadFresh();
+    expect(await m.queryAgriTuriValues("2026")).toEqual(["Пахта", "Bug'doy", "Bug\u2019doy "]);
+    expect(await m.queryAgriTuriValues("2025")).toEqual(["Sholi"]);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  test("null for a year the catalog does not have", async () => {
+    useLayer(turiRows);
+    expect(await loadFresh().queryAgriTuriValues("1999")).toBeNull();
+  });
+
+  test("null when the result was cut at 2000 rows", async () => {
+    useLayer(
+      Array.from({ length: 2000 }, (_, i) => ({
+        yil: "2026", region: i, viloyat: `V${i}`, turi: "Paxta", crop_id: 2, ha: 1, yld_sum: 1, yld_cnt: 1, n: 1,
+      })),
+    );
+    expect(await loadFresh().queryAgriTuriValues("2026")).toBeNull();
+  });
+
+  test("null when the catalog query failed", async () => {
+    const layer = useLayer([]);
+    layer.queryFeatures.mockRejectedValueOnce(new Error("down"));
+    expect(await loadFresh().queryAgriTuriValues("2026")).toBeNull();
+  });
+
+  test("a reload reads the saved turi values without a query", async () => {
+    const layer = useLayer(turiRows);
+    await loadFresh().queryAgriTuriValues("2026");
+    expect(await loadFresh().queryAgriTuriValues("2026")).toEqual(["Пахта", "Bug'doy", "Bug\u2019doy "]);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  test("an old saved catalog without turi values is ignored", async () => {
+    const layer = useLayer(turiRows);
+    const m = loadFresh();
+    for (const ns of ["table-catalog-v2", "table-catalog-v3"]) {
+      localStorage.setItem(
+        `agri_v5_pc:${ns}:ACCESS AND (1=1)`,
+        JSON.stringify({
+          expiresAt: Date.now() + 60_000,
+          savedAt: Date.now(),
+          value: { crops: [{ turi: "Old", cropId: "9" }], years: ["2026"], republic: [] },
+        }),
+      );
+    }
+    expect(await m.queryAgriTuriValues("2026")).toEqual(["Пахта", "Bug'doy", "Bug\u2019doy "]);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+  });
+});
+
 export {};

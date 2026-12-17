@@ -6,6 +6,11 @@ jest.mock("../../../../../gis/feature-layer-data", () => ({
   safeLoadMapLayer: jest.fn(() => Promise.resolve()),
 }));
 
+jest.mock("../../../../../gis/agri-table-data-source", () => ({
+  queryAgriTuriValues: jest.fn(() => Promise.resolve(null)),
+}));
+
+import { queryAgriTuriValues } from "../../../../../gis/agri-table-data-source";
 import {
   getDetachedQueryLayerFor,
   getMapImageParentLayer,
@@ -240,6 +245,72 @@ describe("crop-renderer-service", () => {
       const host = applyHost([layer]);
       await applyCropRenderer(host, 1);
       expect(jest.mocked(host.queryDistinctCropValues)).toHaveBeenCalledWith(layer, "TURI", "1=1");
+    });
+
+    describe("turi values from the catalog", () => {
+      const yearHost = (layers: TestLayer[], yil = "2026"): ReturnType<typeof makeFakeHost> =>
+        applyHost(layers, { state: { cropRendererMode: "on", yil } });
+      const valuesOf = (layer: TestLayer): unknown[] => {
+        const r = rendererOf(layer);
+        return r.type === "unique-value" ? r.uniqueValueInfos.map((i) => i.value) : [];
+      };
+
+      test("uses the catalog spellings and sends no sublayer query", async () => {
+        jest.mocked(queryAgriTuriValues).mockResolvedValueOnce(["Пахта", "Bug'doy", "Bug\u2019doy "]);
+        const layer = mkLayer({ loaded: true } as Partial<TestLayer>);
+        const host = yearHost([layer]);
+        await applyCropRenderer(host, 1);
+        expect(jest.mocked(queryAgriTuriValues)).toHaveBeenCalledWith("2026");
+        expect(jest.mocked(host.queryDistinctCropValues)).not.toHaveBeenCalled();
+        expect(valuesOf(layer)).toEqual(["Пахта", "Bug'doy", "Bug\u2019doy "]);
+      });
+
+      test("another year uses its own values", async () => {
+        jest.mocked(queryAgriTuriValues).mockResolvedValueOnce(["Sholi"]);
+        const layer = mkLayer({ loaded: true } as Partial<TestLayer>);
+        await applyCropRenderer(yearHost([layer], "2025"), 1);
+        expect(jest.mocked(queryAgriTuriValues)).toHaveBeenCalledWith("2025");
+        expect(valuesOf(layer)).toEqual(["Sholi"]);
+      });
+
+      test.each([
+        ["null", () => Promise.resolve(null)],
+        ["empty", () => Promise.resolve([] as string[])],
+        ["rejected", () => Promise.reject(new Error("catalog"))],
+      ])("falls back to the sublayer query when the catalog gives %s", async (_n, impl) => {
+        jest.mocked(queryAgriTuriValues).mockImplementationOnce(impl);
+        const layer = mkLayer({ loaded: true } as Partial<TestLayer>);
+        const host = yearHost([layer]);
+        await applyCropRenderer(host, 1);
+        expect(jest.mocked(host.queryDistinctCropValues)).toHaveBeenCalledWith(layer, "TURI", "1=1");
+        expect(valuesOf(layer)).toEqual(["Paxta"]);
+      });
+
+      test("other fields and unknown years keep the sublayer query", async () => {
+        const cropLayer = mkLayer({ loaded: true } as Partial<TestLayer>);
+        const cropHost = applyHost([cropLayer], {
+          state: { cropRendererMode: "on", yil: "2026" },
+          findLayerFieldName: (_l, n) => (n === "crop_id" ? "crop_id" : null),
+        });
+        await applyCropRenderer(cropHost, 1);
+        expect(jest.mocked(cropHost.queryDistinctCropValues)).toHaveBeenCalled();
+        const noYear = yearHost([mkLayer({ loaded: true } as Partial<TestLayer>)], "");
+        await applyCropRenderer(noYear, 1);
+        expect(jest.mocked(noYear.queryDistinctCropValues)).toHaveBeenCalled();
+        expect(jest.mocked(queryAgriTuriValues)).not.toHaveBeenCalled();
+      });
+
+      test("a superseded request paints nothing from the catalog", async () => {
+        let release: (v: string[]) => void = () => undefined;
+        jest.mocked(queryAgriTuriValues).mockImplementationOnce(() => new Promise<string[]>((r) => { release = r; }));
+        const layer = mkLayer({ loaded: true } as Partial<TestLayer>);
+        const host = yearHost([layer]);
+        const run = applyCropRenderer(host, 1);
+        host._cropRendererRequestId = 2;
+        release(["Paxta"]);
+        await run;
+        expect(layer.renderer).toBeUndefined();
+      });
     });
 
     test("stops when request is superseded and survives per-layer errors", async () => {

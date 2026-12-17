@@ -53,7 +53,31 @@ describe("queryFieldStatusUniqueIds", () => {
       "(year = 2025 AND status_code = 2 AND region_id='3' AND district_id='12' AND crop_id IN ('a','b')) AND objectid > -1",
     );
     expect(call[1].query.orderByFields).toBe("objectid ASC");
-    expect(call[1].query.resultRecordCount).toBe(2000);
+    expect(call[1].query.resultType).toBe("standard");
+    expect(call[1].query).not.toHaveProperty("resultRecordCount");
+  });
+  test("5,685 rows come in one request", async () => {
+    const ids = Array.from({ length: 5685 }, (_, i) => `id${i}`);
+    esriRequestMock.mockResolvedValue(rows(ids));
+    const res = await queryFieldStatusUniqueIds(BASE);
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+    expect(res).toHaveLength(5685);
+  });
+  test("32,000 + 10 rows take two requests", async () => {
+    const first = Array.from({ length: 32000 }, (_, i) => `id${i}`);
+    esriRequestMock
+      .mockResolvedValueOnce({ data: { ...rows(first).data, exceededTransferLimit: true } })
+      .mockResolvedValueOnce(rows(Array.from({ length: 10 }, (_, i) => `x${i}`), 32001));
+    const res = await queryFieldStatusUniqueIds(BASE);
+    expect(esriRequestMock).toHaveBeenCalledTimes(2);
+    expect(res).toHaveLength(32010);
+  });
+  test("stops when objectid does not advance", async () => {
+    esriRequestMock.mockResolvedValue({
+      data: { ...rows(["a"], 5).data, exceededTransferLimit: true },
+    });
+    await queryFieldStatusUniqueIds(BASE);
+    expect(esriRequestMock.mock.calls.length).toBeLessThanOrEqual(2);
   });
   test("single crop uses equality", async () => {
     esriRequestMock.mockResolvedValue(rows([]));
@@ -86,7 +110,7 @@ describe("queryFieldStatusUniqueIds", () => {
   test("pages by objectid and dedupes ids", async () => {
     const first = Array.from({ length: 2000 }, (_, i) => `{ID-${i}}`);
     esriRequestMock
-      .mockResolvedValueOnce(rows(first))
+      .mockResolvedValueOnce({ data: { ...rows(first).data, exceededTransferLimit: true } })
       .mockResolvedValueOnce(rows(["id-0", " ", "new1", "new2"], 2001));
     const res = await queryFieldStatusUniqueIds(BASE);
     expect(esriRequestMock).toHaveBeenCalledTimes(2);
@@ -131,11 +155,39 @@ describe("queryFieldStatusByIds", () => {
     ]);
   });
 
-  test("splits ids into chunks of 1000", async () => {
+  test("splits ids into chunks of 5000 and asks for standard results", async () => {
     esriRequestMock.mockResolvedValue(statusRows([]));
-    const ids = Array.from({ length: 2500 }, (_, i) => `id${i}`);
+    const ids = Array.from({ length: 12000 }, (_, i) => `id${i}`);
     await queryFieldStatusByIds(2025, ids, "big");
     expect(esriRequestMock).toHaveBeenCalledTimes(3);
+    expect(esriRequestMock.mock.calls[0][1].query.resultType).toBe("standard");
+  });
+
+  test("1,500 ids go in one request", async () => {
+    esriRequestMock.mockResolvedValue(statusRows([]));
+    await queryFieldStatusByIds(2025, Array.from({ length: 1500 }, (_, i) => `id${i}`), "m");
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("splits a chunk in half when the answer exceeds the limit", async () => {
+    esriRequestMock
+      .mockResolvedValueOnce({ data: { features: [], exceededTransferLimit: true } })
+      .mockResolvedValueOnce(statusRows([["a", 1]]))
+      .mockResolvedValueOnce(statusRows([["c", 2]]));
+    const res = await queryFieldStatusByIds(2025, ["a", "b", "c", "d"], "s");
+    expect(esriRequestMock).toHaveBeenCalledTimes(3);
+    expect(res).toEqual([
+      { uniqueid: "a", statusCode: 1 },
+      { uniqueid: "c", statusCode: 2 },
+    ]);
+  });
+
+  test("does not loop when a single id keeps exceeding", async () => {
+    esriRequestMock.mockResolvedValue({
+      data: { features: [{ attributes: { uniqueid: "a", status_code: 1 } }], exceededTransferLimit: true },
+    });
+    await queryFieldStatusByIds(2025, ["a"], "one");
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
   });
 
   test("caches by the farmer key", async () => {

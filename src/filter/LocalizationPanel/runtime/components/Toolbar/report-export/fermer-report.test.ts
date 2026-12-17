@@ -104,6 +104,12 @@ jest.mock("../../../../../../gis/agri-table-data-source", () => ({
   queryAgriRegionDistrictMappings: async () => [],
   queryAgriTuriCropMappings: async () => [],
 }));
+jest.mock("../../../../../../data/agri-geo-directory", () => ({
+  getKnownGeoRows: async () => [],
+}));
+jest.mock("../../../../../../data/agri-table-facts", () => ({
+  ensureDistrictRows: async () => undefined,
+}));
 jest.mock("../../../../../../shared/agri-access-config", () => ({
   combineAccessWhereIfFieldsExist: (where: string) => where,
 }));

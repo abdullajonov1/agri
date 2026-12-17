@@ -68,13 +68,43 @@ describe("getFarmerFields", () => {
 
   test("pages by objectid while a page is full", async () => {
     const page = Array.from({ length: 2000 }, (_v, i) => row(i + 1));
-    queryMock.mockResolvedValueOnce({ features: page }).mockResolvedValueOnce({ features: [row(2001)] });
+    queryMock
+      .mockResolvedValueOnce({ features: page, exceededTransferLimit: true })
+      .mockResolvedValueOnce({ features: [row(2001)] });
 
     const fields = await getFarmerFields(base);
 
     expect(queryMock).toHaveBeenCalledTimes(2);
     expect((queryMock.mock.calls[1][1] as { where: string }).where).toContain("objectid > 2000");
     expect(fields).toHaveLength(2001);
+  });
+
+  test("asks for standard results without a record count", async () => {
+    await getFarmerFields(base);
+    const spec = queryMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(spec.resultType).toBe("standard");
+    expect(spec).not.toHaveProperty("resultRecordCount");
+  });
+
+  test("5,685 rows come in one request", async () => {
+    queryMock.mockResolvedValue({ features: Array.from({ length: 5685 }, (_v, i) => row(i + 1)) });
+    expect(await getFarmerFields(base)).toHaveLength(5685);
+    expect(queryMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a server that ignores resultType is paged until done", async () => {
+    const page = Array.from({ length: 2000 }, (_v, i) => row(i + 1));
+    queryMock
+      .mockResolvedValueOnce({ features: page, exceededTransferLimit: true })
+      .mockResolvedValueOnce({ features: [row(2001)], exceededTransferLimit: false });
+    expect(await getFarmerFields(base)).toHaveLength(2001);
+    expect(queryMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("stops when the page is empty or objectid does not advance", async () => {
+    queryMock.mockResolvedValue({ features: [row(1)], exceededTransferLimit: true });
+    await getFarmerFields(base);
+    expect(queryMock.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   test("caches per key and shares concurrent callers", async () => {
