@@ -19,15 +19,9 @@ jest.mock("../../../../../gis/agri-chart-filter-order", () => ({
   getPieVhFilterUniqueIds: (): unknown => mockVhIds(),
   getPieVhFilterUniqueIdsSig: (): string => "sig",
 }));
-const mockPackReady = jest.fn();
-const mockGetPack = jest.fn();
-jest.mock("../../../../../store/agri-dashboard-store", () => ({
-  waitForDashboardPackReady: (ms: number): unknown => mockPackReady(ms),
-  getDashboardPack: (): unknown => mockGetPack(),
-}));
-const mockMatchPack = jest.fn();
-jest.mock("../../../../../data/agri-dashboard-pack-match", () => ({
-  matchPieDashboardPack: (...a: unknown[]): unknown => mockMatchPack(...a),
+const mockGetTableStats = jest.fn();
+jest.mock("../../../../../data/agri-table-facts", () => ({
+  getTableStats: (f: unknown): unknown => mockGetTableStats(f),
 }));
 
 import type { PieWidgetHost } from "../../pie-host";
@@ -98,9 +92,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockGetLayer.mockResolvedValue({ layer: { objectIdField: "OID" } });
   mockVhIds.mockReturnValue(null);
-  mockPackReady.mockResolvedValue(undefined);
-  mockGetPack.mockReturnValue(null);
-  mockMatchPack.mockReturnValue(null);
+  mockGetTableStats.mockResolvedValue(null);
   mockExpand.mockImplementation((ids: string[]) => Promise.resolve(ids.map((i) => i.toUpperCase())));
 });
 
@@ -286,15 +278,63 @@ describe("_doFetchCategoryData", () => {
     expect(host.queryCategoryStatsJSON).not.toHaveBeenCalled();
   });
 
-  it("uses a matching dashboard pack instead of querying", async () => {
-    mockMatchPack.mockReturnValue({ rows: [{ key: "7", value: 10 }] });
-    const host = makeHost({ selectedCategories: ["nope"] });
+  const factRow = (cropId: string, ha: number, district: number | null = 1) => ({
+    region: 1, viloyat: "V", district, tuman: "T", cropId, ha,
+    yieldSum: 0, yieldCount: 0, count: 1,
+  });
+  const statsHit = (district: number | null, region: number | null) => ({
+    sumHa: 0, avgYield: null, count: 0,
+    scope: { year: "2025", region, district, cropIds: null },
+    rows: [factRow("7", 10, 1), factRow("8", 5, 2)],
+  });
+
+  it.each([
+    ["republic", null, null, ["7", "8"]],
+    ["region", null, 1, ["7", "8"]],
+    ["district", 2, 1, ["8"]],
+  ])("uses shared table facts without a layer query (%s)", async (_n, district, region, keys) => {
+    mockGetTableStats.mockResolvedValue(statsHit(district, region));
+    const host = makeHost({ selectedCategories: ["nope"], viloyat: region ? "V" : "" });
     await _doFetchCategoryData(host);
-    expect(mockPackReady).toHaveBeenCalledWith(2500);
+    expect(mockGetTableStats).toHaveBeenCalledWith(
+      expect.objectContaining({ yil: "2025", viloyat: region ? "V" : "" }),
+    );
     expect(host.queryCategoryStatsJSON).not.toHaveBeenCalled();
-    expect(host.state.categoryData.categories.map((c) => c.key)).toEqual(["7"]);
+    expect(host.state.categoryData.categories.map((c) => c.key).sort()).toEqual(keys);
     expect(host.state.selectedCategories).toEqual([]);
     expect(host._hasCompletedFetch).toBe(true);
+    expect(host._lastFetchKey).not.toBe("");
+  });
+
+  it("falls back to the layer query when farmerInn is set", async () => {
+    mockGetTableStats.mockResolvedValue(statsHit(null, null));
+    const host = makeHost({ farmerInn: "123" });
+    await _doFetchCategoryData(host);
+    expect(mockGetTableStats).not.toHaveBeenCalled();
+    expect(host.queryCategoryStatsJSON).toHaveBeenCalled();
+  });
+
+  it("falls back to the layer query when facts are unavailable", async () => {
+    const host = makeHost();
+    await _doFetchCategoryData(host);
+    expect(mockGetTableStats).toHaveBeenCalled();
+    expect(host.queryCategoryStatsJSON).toHaveBeenCalled();
+  });
+
+  it("falls back when the category field is not crop_id", async () => {
+    mockGetTableStats.mockResolvedValue(statsHit(null, null));
+    const host = makeHost({}, { findCategoryField: jest.fn(() => "turi") });
+    await _doFetchCategoryData(host);
+    expect(mockGetTableStats).not.toHaveBeenCalled();
+    expect(host.queryCategoryStatsJSON).toHaveBeenCalled();
+  });
+
+  it("does not read table facts on the VH-scoped path", async () => {
+    mockVhIds.mockReturnValue(["a"]);
+    const host = makeHost({ filterPieByVh: true, vh: "Alo" });
+    await _doFetchCategoryData(host);
+    expect(mockGetTableStats).not.toHaveBeenCalled();
+    expect(host.queryCategoryStatsJSON).toHaveBeenCalled();
   });
 
   it("reports an error when no category field exists", async () => {
