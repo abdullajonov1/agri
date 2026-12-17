@@ -7,8 +7,8 @@ import { queryAgriTuriCropMappings, getAgriTableDataLayer, expandUniqueIdsForAgr
 import { getTuriCropLookupKey } from "../../../../../shared/agri-crop-labels";
 import { buildPieCategoriesFromMergedRows, syncPieSelectionAgainstCategories, buildPieCategoriesFromPackRows } from "../../../../../data/agri-dashboard-pack-apply";
 import { getPieVhFilterUniqueIds, getPieVhFilterUniqueIdsSig } from "../../../../../gis/agri-chart-filter-order";
-import { waitForDashboardPackReady, getDashboardPack } from "../../../../../store/agri-dashboard-store";
-import { matchPieDashboardPack } from "../../../../../data/agri-dashboard-pack-match";
+import { getTableStats } from "../../../../../data/agri-table-facts";
+import { selectCropRows } from "../../../../../data/agri-table-facts-select";
 
 /**
  * VH-first Pie: crop mix from agri_vegetation_indices (same source as VH bar).
@@ -384,31 +384,23 @@ export async function _doFetchCategoryData(host: PieWidgetHost): Promise<void> {
       host.state.filterPieByVh &&
       Array.isArray(vhIds) &&
       vhIds.length > 0;
-    const { district: pieDistrictCode } =
-      await host.resolveRegionDistrictForPie();
-    if (!host._isMounted || fetchId !== host._fetchCounter) return;
-    const whereClause = host.buildWhereClauseForDS({
-      includeCategory: false,
-      // VH uniqueids are already region/district scoped in
-      // agri_vegetation_indices — skip viloyat/tuman name predicates on
-      // Agri_table_data (e.g. "Sirdaryo" vs "Sirdaryo viloyati").
-      includeViloyat: !!scopeViloyat && !vhScoped,
-      districtCode: pieDistrictCode ?? null,
-    });
-
-    // Shared DashboardPack hit (no VH) — skip duplicate ArcGIS groupBy.
-    if (!host.state.filterPieByVh) {
-      await waitForDashboardPackReady(2500);
-      if (!host._isMounted || fetchId !== host._fetchCounter) return;
-      const piePack = matchPieDashboardPack(getDashboardPack(), {
-        where: whereClause,
-        hasVh: false,
+    // Shared table facts (no VH, no farmer filter, crop_id): no layer query.
+    if (
+      !host.state.filterPieByVh &&
+      !String(host.state.farmerInn || "").trim() &&
+      categoryField.toLowerCase() === "crop_id"
+    ) {
+      const stats = await getTableStats({
+        yil: host.state.yil,
+        viloyat: scopeViloyat,
+        tuman: host.state.tuman,
+        lockedViloyat: host.state.lockedViloyat,
       });
-      if (piePack) {
+      if (!host._isMounted || fetchId !== host._fetchCounter) return;
+      if (stats) {
         const { categories, totalValue } = buildPieCategoriesFromPackRows(
-          piePack.rows,
+          selectCropRows(stats.rows, { district: stats.scope.district }),
         );
-        if (!host._isMounted || fetchId !== host._fetchCounter) return;
         const {
           validSelectedCategories,
           activeSlice,
@@ -433,6 +425,18 @@ export async function _doFetchCategoryData(host: PieWidgetHost): Promise<void> {
         return;
       }
     }
+
+    const { district: pieDistrictCode } =
+      await host.resolveRegionDistrictForPie();
+    if (!host._isMounted || fetchId !== host._fetchCounter) return;
+    const whereClause = host.buildWhereClauseForDS({
+      includeCategory: false,
+      // VH uniqueids are already region/district scoped in
+      // agri_vegetation_indices — skip viloyat/tuman name predicates on
+      // Agri_table_data (e.g. "Sirdaryo" vs "Sirdaryo viloyati").
+      includeViloyat: !!scopeViloyat && !vhScoped,
+      districtCode: pieDistrictCode ?? null,
+    });
 
     const layersForQuery: __esri.FeatureLayer[] = [
       tableLayer as __esri.FeatureLayer,
