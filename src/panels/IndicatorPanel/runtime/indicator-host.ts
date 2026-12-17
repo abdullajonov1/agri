@@ -16,6 +16,8 @@ export interface IndicatorWidgetHost {
   makeApostropheVariants: (s: string) => string[];
   _vhJoinSource: string[];
   _vhJoinExpanded: string[];
+  /** Hectares of the selected VH status from the status bar totals; null when unavailable. */
+  _vhStatusAreaHa: number | null;
   fetchApiData: () => Promise<void>;
   _unbindMasterFilter: () => void;
   handleMasterFilterChanged: (event: Event) => void;

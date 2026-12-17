@@ -386,6 +386,7 @@ export default class VegetationStatsWidget extends React.PureComponent<
    */
   _vhJoinSource: string[] | null = null;
   _vhJoinExpanded: string[] | null = null;
+  _vhStatusAreaHa: number | null = null;
 
   prepareVhJoinIds = async (ids: string[] | null): Promise<void> => {
     return prepareVhJoinIds(this, ids);

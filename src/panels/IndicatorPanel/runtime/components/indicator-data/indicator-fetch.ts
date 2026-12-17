@@ -1,10 +1,9 @@
 import type { IndicatorWidgetHost } from "../../indicator-host";
 import { FILTER_FIELDS } from "../../indicator-constants";
-import { formatIndicatorStatValue, canConsumeIndicatorDashboardPack } from "../../../../../data/agri-dashboard-pack-apply";
-import { waitForDashboardPackReady, getDashboardPack } from "../../../../../store/agri-dashboard-store";
-import { matchIndicatorDashboardPack } from "../../../../../data/agri-dashboard-pack-match";
+import { formatIndicatorStatValue } from "../../../../../data/agri-dashboard-pack-apply";
 import { queryIndicatorOutStatNullable } from "../../../../../data/agri-indicator-stats";
 import { agriVhIndicatorLog } from "../../../../../gis/agri-debug-log";
+import { resolveSharedIndicatorValue } from "./indicator-shared-value";
 import { canonicalIndicatorApiPlaces } from "./indicator-api-places";
 import { requestIndicatorApiValue } from "./indicator-api-client";
 import { isAbortError } from "../../../../../shared/agri-http";
@@ -127,6 +126,32 @@ const invalidateInFlight = (host: IndicatorWidgetHost): number => {
   return requestId;
 };
 
+/** Latest shared-value call per host, so an older resolve never overwrites a newer one. */
+const sharedSeqByHost = new WeakMap<IndicatorWidgetHost, number>();
+
+/**
+ * Paint the total from a shared source (no layer query).
+ * Resolves true when the request is finished (value shown or request stale).
+ */
+const applySharedValue = async (host: IndicatorWidgetHost): Promise<boolean> => {
+  const requestId = host._requestId;
+  const sharedSeq = (sharedSeqByHost.get(host) ?? 0) + 1;
+  sharedSeqByHost.set(host, sharedSeq);
+  const shared = await resolveSharedIndicatorValue(host);
+  if (!host._isMounted || requestId !== host._requestId) return true;
+  if (sharedSeqByHost.get(host) !== sharedSeq) return true;
+  if (shared === null) return false;
+  const totalVal = formatIndicatorStatValue(shared, host.props.config?.decimalPlaces || 0);
+  host.setState({
+    vegetationArea: totalVal,
+    totalArea: totalVal,
+    loading: false,
+    lastUpdate: new Date(),
+    error: null,
+  });
+  return true;
+};
+
 export const fetchData = async (host: IndicatorWidgetHost, _forceRefresh?: boolean) => {
   if (host.props.config?.useApiDataSource) return host.fetchApiData();
 
@@ -142,6 +167,8 @@ export const fetchData = async (host: IndicatorWidgetHost, _forceRefresh?: boole
     });
     return;
   }
+
+  if (await applySharedValue(host)) return;
 
   const vhActive = !!String(host.state.selectedVegetationStatus || "").trim();
   if (vhActive && !Array.isArray(host.state.vhUniqueids)) {
@@ -221,39 +248,6 @@ export const fetchData = async (host: IndicatorWidgetHost, _forceRefresh?: boole
           !!host._vhJoinExpanded,
         ...vhWhereSummary(where),
       });
-    }
-
-    // Shared DashboardPack hit — default sum(maydon), no VH / uniqueid.
-    if (
-      canConsumeIndicatorDashboardPack({
-        op,
-        field,
-        selectedVegetationStatus: host.state.selectedVegetationStatus,
-        selectedUniqueid: host.state.selectedUniqueid,
-      })
-    ) {
-      await waitForDashboardPackReady(2500);
-      if (!host._isMounted || requestId !== host._requestId) return;
-      const indicatorPack = matchIndicatorDashboardPack(getDashboardPack(), {
-        where,
-        hasVh: false,
-        attributeField: "maydon",
-      });
-      if (indicatorPack) {
-        const totalVal = formatIndicatorStatValue(
-          indicatorPack.value,
-          host.props.config?.decimalPlaces || 0,
-        );
-        if (!host._isMounted || requestId !== host._requestId) return;
-        host.setState({
-          vegetationArea: totalVal,
-          totalArea: totalVal,
-          loading: false,
-          lastUpdate: new Date(),
-          error: null,
-        });
-        return;
-      }
     }
 
     if (op === "first") {

@@ -75,6 +75,22 @@ export function componentDidMount(host: IndicatorWidgetHost) {
   );
 }
 
+/** Hectares of the selected VH status from the status bar totals, or null when they do not apply. */
+const readVhStatusAreaHa = (
+  d: ReturnType<typeof readPanelEventDetail>,
+  vh: string,
+  turlar: string[],
+): number | null => {
+  if (!vh || d.vhBarDataPending === true || !Array.isArray(d.vhBarData?.categories)) return null;
+  if (String(d.filters?.farmerInn || "").trim()) return null;
+  if (turlar.length > 0 && d.filters?.filterVhBarByCrop !== true) return null;
+  const row = d.vhBarData.categories.find(
+    (c) => normalizeApos(String((c as { category?: unknown } | null)?.category ?? "")) === vh,
+  ) as { count?: unknown } | undefined;
+  const count = row?.count;
+  return typeof count === "number" && Number.isFinite(count) ? count : null;
+};
+
 export const handleMasterFilterChanged = (host: IndicatorWidgetHost, event: Event) => {
   if (!host._isMounted) return;
   if (host._isResetting) return;
@@ -150,6 +166,8 @@ export const handleMasterFilterChanged = (host: IndicatorWidgetHost, event: Even
   const nextVhUniqueids: string[] | null = !nextVh
     ? null
     : normalizeIdList(d.vhUniqueids);
+  const prevVhStatusAreaHa = host._vhStatusAreaHa ?? null;
+  host._vhStatusAreaHa = readVhStatusAreaHa(d, nextVh, nextTurlar);
   const nextBarField = filters.barCategoryField ?? null;
   const nextBarValue = filters.barCategoryValue ?? null;
   const nextUniqueid = filters.polygonMode
@@ -217,6 +235,8 @@ export const handleMasterFilterChanged = (host: IndicatorWidgetHost, event: Even
         barCategoryValue: nextBarValue,
       });
     }
+    // Status bar totals can arrive in a follow-up event with unchanged filters.
+    if (nextVh && host._vhStatusAreaHa !== prevVhStatusAreaHa) host.refreshData();
     return;
   }
 
