@@ -154,6 +154,27 @@ describe("onViewClick", () => {
     expect(phases).toEqual(["click-start", "after-hit-test"]);
   });
 
+  test("point-query hit is used directly: no objectid query, pending id set during notify and cleared", async () => {
+    const pointHit = asGraphic({ attributes: { OBJECTID: 11, uniqueid: "{abc}" }, geometry });
+    const seen: string[] = [];
+    const s = setup({
+      resolveClickFeatureAt: jest.fn(() => Promise.resolve({ graphic: pointHit, queryHitLayer: asLayer(clickLayer) })),
+    });
+    s.host.notifyGraffPolygonSelection = jest.fn(() => { seen.push(s.host._mapClickPendingId); });
+    await onViewClick(s.host, ev);
+    expect(s.host.queryFeatureByObjectIdCached).not.toHaveBeenCalled();
+    expect(seen).toEqual(["abc"]);
+    expect(s.host._mapClickPendingId).toBe("");
+    expect(s.host.state.showPopup).toBe(true);
+    expect(s.host.state.selectedOID).toBe(11);
+  });
+
+  test("hitTest graphic still runs the objectid query", async () => {
+    const s = setup();
+    await onViewClick(s.host, ev);
+    expect(s.host.queryFeatureByObjectIdCached).toHaveBeenCalledTimes(1);
+  });
+
   test("pinned and dashboard-embedded layout paths", async () => {
     const pinned = setup({}, { pinToCorner: true });
     await onViewClick(pinned.host, ev);

@@ -126,6 +126,15 @@ describe("click-events: hub handlers", () => {
       handleMasterFilterChanged(open, evt({ filters: { polygonMode: true, uniqueid: "x" } }));
       expect(open.openPopupForUniqueid).not.toHaveBeenCalled();
     });
+    test("echo of a pending map click does not open the popup; table selection still does", () => {
+      const clicked = make({ showPopup: false }, { _mapClickPendingId: "abc-1" });
+      handleMasterFilterChanged(clicked, evt({ filters: { polygonMode: true, uniqueid: "{abc-1}" } }));
+      expect(clicked._activeInspectedUniqueid).toBe("abc-1");
+      expect(clicked.openPopupForUniqueid).not.toHaveBeenCalled();
+      const table = make({ showPopup: false }, { _mapClickPendingId: "abc-1" });
+      handleMasterFilterChanged(table, evt({ filters: { polygonMode: true, uniqueid: "other" } }));
+      expect(table.openPopupForUniqueid).toHaveBeenCalledWith("other", { zoom: false, notifySelection: false });
+    });
     test("polygon cleared closes with restore when showing or loading", () => {
       const h = make({ showPopup: true }, { _activeInspectedUniqueid: "z" });
       handleMasterFilterChanged(h, evt({ filters: { polygonMode: false } }));
