@@ -1,4 +1,4 @@
-import { preloadRegionYearMapImages, syncRegionYearLayerVisibility, type ShownRegionYearLayer, unlockShownRegionYearFieldScales } from "../../../../../gis/feature-layer-data";
+import { collectRegionYearLeafLayers, preloadRegionYearMapImages, syncRegionYearLayerVisibility, type ShownRegionYearLayer, unlockShownRegionYearFieldScales } from "../../../../../gis/feature-layer-data";
 import { agriLog } from "../localization-log";
 import type { LocalizationHost } from "../host";
 import { errorMessage } from "../../../../../shared/agri-plain-object";
@@ -11,6 +11,114 @@ interface UpdatingLayerViewLike {
     callback: (updating: boolean) => void,
   ) => { remove?: () => void };
 }
+
+/** Layer members read/written while the MapImage parent is held hidden. */
+interface HoldableLayer {
+  type?: string;
+  visible?: boolean;
+  parent?: HoldableLayer | null;
+}
+
+/** Longest time the MapImage parent may stay hidden for a zoom. */
+const ZOOM_HOLD_MAX_MS = 4000;
+
+interface ZoomHold {
+  requestId: number;
+  armed: boolean;
+  parents: Set<HoldableLayer>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const zoomHolds = new WeakMap<object, ZoomHold>();
+
+const findMapImageParent = (layer: unknown): HoldableLayer | null => {
+  let node = layer as HoldableLayer | null | undefined;
+  while (node) {
+    if (String(node.type || "").toLowerCase() === "map-image") return node;
+    node = node.parent;
+  }
+  return null;
+};
+
+const restoreHeldParents = (hold: ZoomHold): void => {
+  if (hold.timer) clearTimeout(hold.timer);
+  hold.timer = null;
+  hold.parents.forEach((parent) => { parent.visible = true; });
+  hold.parents.clear();
+};
+
+/**
+ * Take over the zoom hold for this apply run. Parents a previous run left
+ * hidden are carried over, so whichever run finishes last shows them again.
+ */
+export const claimRegionYearZoomHold = (
+  host: LocalizationHost,
+  requestId: number,
+  willZoom: boolean,
+): void => {
+  const previous = zoomHolds.get(host);
+  if (previous?.timer) clearTimeout(previous.timer);
+  zoomHolds.set(host, {
+    requestId,
+    armed: willZoom,
+    parents: previous?.parents ?? new Set(),
+    timer: null,
+  });
+};
+
+/**
+ * Keep the shown region-year MapImage parent hidden until the zoom settles, so
+ * the service exports once at the final extent. No-op unless the run expects a
+ * zoom. Safe to call after every sync (a sync flips the parent visible again).
+ */
+export const holdRegionYearParentsHidden = (host: LocalizationHost): void => {
+  const hold = zoomHolds.get(host);
+  if (!hold?.armed) return;
+  for (const entry of host._lastShownRegionYearLayers || []) {
+    const parent = findMapImageParent(entry?.layer);
+    if (!parent) continue;
+    if (parent.visible !== false) {
+      hold.parents.add(parent);
+      parent.visible = false;
+    }
+  }
+  if (!hold.parents.size) return;
+  if (hold.timer) clearTimeout(hold.timer);
+  hold.timer = setTimeout(() => {
+    if (zoomHolds.get(host) === hold) restoreHeldParents(hold);
+  }, ZOOM_HOLD_MAX_MS);
+};
+
+/** Show the held parents again, unless a newer run has taken over the hold. */
+export const releaseRegionYearZoomHold = (
+  host: LocalizationHost,
+  requestId: number,
+): void => {
+  const hold = zoomHolds.get(host);
+  if (!hold || hold.requestId !== requestId) return;
+  restoreHeldParents(hold);
+  zoomHolds.delete(host);
+};
+
+/**
+ * Republic view: no region-year sublayer is shown, so hide every MapImage
+ * parent — otherwise each change still exports a blank image.
+ */
+export const hideRegionYearParentsForRepublic = (
+  host: LocalizationHost,
+  map: __esri.Map,
+): void => {
+  const hold = zoomHolds.get(host);
+  hold?.parents.clear();
+  if (hold?.timer) clearTimeout(hold.timer);
+  const leaves = collectRegionYearLeafLayers(
+    map as unknown as Parameters<typeof collectRegionYearLeafLayers>[0],
+  );
+  for (const leaf of leaves) {
+    const parent = findMapImageParent(leaf);
+    if (parent && parent.visible !== false) parent.visible = false;
+  }
+};
 
 /** Background-warm the selected region's MapImage for the active year. */
 export const warmYearRegionMapImages = (host: LocalizationHost): void => {
@@ -91,6 +199,7 @@ export const repaintShownRegionYearLayers = (host: LocalizationHost, phase: stri
   try {
     const shown = host.syncShownRegionYearLayers(map);
     host._lastShownRegionYearLayers = shown;
+    holdRegionYearParentsHidden(host);
     unlockShownRegionYearFieldScales(shown);
     for (const entry of shown) {
       try {

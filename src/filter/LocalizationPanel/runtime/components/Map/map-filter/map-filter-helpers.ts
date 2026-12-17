@@ -7,6 +7,7 @@ import { getAgriTableDataUrl, buildSpatialJoinWhere, queryAgriUniqueIdsForWhere 
 import { buildDefinitionExpressionDigest, isEmptyMapExtent } from "../../../../../localization/map-zoom-policy";
 import { agriLog, debugCatch } from "../../localization-log";
 import { collectShownRegionYearQueryTargets, readQueryableDefinitionExpression, unionMapExtents } from "../../../../../localization/map-shown-extent";
+import { hideRegionYearParentsForRepublic, holdRegionYearParentsHidden } from "../region-year-layers";
 import { arcgisEaseInOut, errorMessage, errorName } from "../../../../../../shared/agri-plain-object";
 
 /** Tell the dashboard shell to show/hide the "no data found" map overlay. */
@@ -214,6 +215,7 @@ export async function applyFiltersPersistent(
         );
         if (isCurrent && !isCurrent()) return;
         host._lastShownRegionYearLayers = host.syncShownRegionYearLayers(map);
+        holdRegionYearParentsHidden(host);
         unlockShownRegionYearFieldScales(host._lastShownRegionYearLayers);
         host.applyInstantCropPaletteNoRefresh();
         if (forceMapExportRefresh) {
@@ -228,6 +230,7 @@ export async function applyFiltersPersistent(
               if (mapReady && host.state.yil && host.getEffectiveViloyat()) {
                 host._lastShownRegionYearLayers =
                   host.syncShownRegionYearLayers(mapReady);
+                holdRegionYearParentsHidden(host);
               }
               unlockShownRegionYearFieldScales(
                 host._lastShownRegionYearLayers,
@@ -238,6 +241,7 @@ export async function applyFiltersPersistent(
         }
       } else {
         host._lastShownRegionYearLayers = host.syncShownRegionYearLayers(map);
+        hideRegionYearParentsForRepublic(host, map);
         host.applyInstantCropPaletteNoRefresh();
       }
     }
