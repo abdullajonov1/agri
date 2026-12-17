@@ -217,9 +217,10 @@ export async function applyFiltersPersistent(
         unlockShownRegionYearFieldScales(host._lastShownRegionYearLayers);
         host.applyInstantCropPaletteNoRefresh();
         if (forceMapExportRefresh) {
-          refreshRegionYearMapExports(host._lastShownRegionYearLayers);
-          // Timed-out ensure: metadata was not ready — re-sync DE after
-          // load (layerDefs often don't stick before load), then refresh.
+          // The MapImage re-exports on its own when the sublayer DE changes;
+          // only the timed-out path needs a forced refresh. Timed-out
+          // ensure: metadata was not ready — re-sync DE after load
+          // (layerDefs often don't stick before load), then refresh.
           if (ensureResult.timedOut) {
             void ensureResult.preload.then(() => {
               if (isCurrent && !isCurrent()) return;
@@ -238,9 +239,6 @@ export async function applyFiltersPersistent(
       } else {
         host._lastShownRegionYearLayers = host.syncShownRegionYearLayers(map);
         host.applyInstantCropPaletteNoRefresh();
-        if (forceMapExportRefresh) {
-          refreshRegionYearMapExports(host._lastShownRegionYearLayers);
-        }
       }
     }
   } catch {

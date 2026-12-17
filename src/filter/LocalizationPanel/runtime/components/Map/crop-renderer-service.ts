@@ -235,7 +235,6 @@ export const applyCropRenderer = async (host: LocalizationHost, requestId: numbe
           ),
         };
         host._cropRenderedLayers.add(layer);
-        host.refreshCropLayer(layer);
         continue;
       }
 
@@ -267,7 +266,6 @@ export const applyCropRenderer = async (host: LocalizationHost, requestId: numbe
         uniqueValueInfos,
       };
       host._cropRenderedLayers.add(layer);
-      host.refreshCropLayer(layer);
 
       agriLog("cropRenderer:applied", {
         title: layer?.title || layer?.name,

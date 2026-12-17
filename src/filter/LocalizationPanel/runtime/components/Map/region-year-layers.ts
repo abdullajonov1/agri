@@ -1,4 +1,4 @@
-import { preloadRegionYearMapImages, refreshRegionYearMapExports, syncRegionYearLayerVisibility, type ShownRegionYearLayer, unlockShownRegionYearFieldScales } from "../../../../../gis/feature-layer-data";
+import { preloadRegionYearMapImages, syncRegionYearLayerVisibility, type ShownRegionYearLayer, unlockShownRegionYearFieldScales } from "../../../../../gis/feature-layer-data";
 import { agriLog } from "../localization-log";
 import type { LocalizationHost } from "../host";
 import { errorMessage } from "../../../../../shared/agri-plain-object";
@@ -79,8 +79,8 @@ export const clearRegionYearSettleRepaintTimers = (host: LocalizationHost): void
 };
 
 /**
- * Re-apply region-year visibility/DE and force MapImage export at the
- * *current* view scale (no second zoom). Unlocks minScale again in case
+ * Re-apply region-year visibility/DE at the *current* view scale.
+ * No forced export: MapImage re-exports itself when DE/opacity/scales change. Unlocks minScale again in case
  * layer.load() restored service scale gates after the first sync.
  */
 export const repaintShownRegionYearLayers = (host: LocalizationHost, phase: string): void => {
@@ -101,7 +101,6 @@ export const repaintShownRegionYearLayers = (host: LocalizationHost, phase: stri
         /* best-effort */
       }
     }
-    refreshRegionYearMapExports(shown);
     agriLog("map:settle-repaint", {
       phase,
       shownLayerCount: shown.length,
@@ -119,8 +118,7 @@ export const repaintShownRegionYearLayers = (host: LocalizationHost, phase: stri
 };
 
 /**
- * Schedule 1–2 settle repaints after geography zoom. First after goTo
- * duration; second shortly after in case the settle refresh was also aborted.
+ * Schedule one settle re-sync after geography zoom (after goTo duration).
  */
 export const scheduleShownRegionYearSettleRepaint = (
   host: LocalizationHost,
@@ -135,9 +133,6 @@ export const scheduleShownRegionYearSettleRepaint = (
   };
   host._regionYearSettleRepaintTimers.push(
     setTimeout(() => { run(phase); }, Math.max(0, delayMs)),
-  );
-  host._regionYearSettleRepaintTimers.push(
-    setTimeout(() => { run(`${phase}:retry`); }, Math.max(0, delayMs) + 400),
   );
 };
 
