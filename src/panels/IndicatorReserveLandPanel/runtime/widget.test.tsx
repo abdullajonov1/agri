@@ -35,6 +35,10 @@ jest.mock("../../../controller/agri-where-builder", () => {
       locked ? w : `ACCESS(${w})`,
   };
 });
+const mockLookup = jest.fn();
+jest.mock("../../../gis/agri-table-data-source", () => ({
+  queryAgriRecordByUniqueId: (id: string): Promise<unknown> => mockLookup(id) as Promise<unknown>,
+}));
 jest.mock("../../../data/agri-indicator-stats", () => ({
   queryIndicatorOutStat: (o: unknown): Promise<number> => mockQuery(o) as Promise<number>,
 }));
@@ -98,6 +102,33 @@ describe("AgriIndicatorReserveLand", () => {
     layer = makeLayer();
     mockGetLayer.mockReset().mockResolvedValue({ layer });
     mockQuery.mockReset().mockResolvedValue(77);
+    mockLookup.mockReset().mockResolvedValue(null);
+  });
+
+  it("sends no land query when the selected field is in the main table", async () => {
+    mockLookup.mockResolvedValue({ uniqueid: "u-1" });
+    await mount();
+    await send({ filters: { yil: "2024", polygonMode: true, uniqueid: "u-1" } });
+    expect(mockLookup).toHaveBeenCalledWith("u-1");
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
+    expect(screen.getByTestId("count").textContent).toBe("0");
+  });
+
+  it("queries the land layer when the field is not in the main table or lookup fails", async () => {
+    await mount();
+    await send({ filters: { yil: "2024", polygonMode: true, uniqueid: "u-2" } });
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    mockLookup.mockRejectedValue(new Error("down"));
+    await send({ filters: { yil: "2024", polygonMode: true, uniqueid: "u-3" } });
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(lastWhere()).toContain("u-3");
+  });
+
+  it("does not request the crop id map without a crop filter", async () => {
+    await mount();
+    await send({ filters: { yil: "2024" } });
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
   });
 
   it("shows spinner and does not query before any master filter", async () => {
