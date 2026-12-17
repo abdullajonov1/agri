@@ -73,6 +73,17 @@ describe("Indicator map-handlers routing", () => {
   });
 });
 
+describe("buildViloyatLayerIndex single layer", () => {
+  test("skips the distinct-viloyat query when there is only one layer", async () => {
+    const { host } = withRouting();
+    const a = layerWithRows([{ viloyat: "Andijon" }]);
+    const spy = jest.spyOn(a, "queryFeatures");
+    await buildViloyatLayerIndex(host, [a]);
+    expect(spy).not.toHaveBeenCalled();
+    expect(host._viloyatKeyToLayerIndex).toEqual({});
+  });
+});
+
 describe("Indicator map-handlers lifecycle", () => {
   test("ensureInitialization: API mode fetches or holds spinner", () => {
     const api = makeIndicatorHost({}, { useApiDataSource: true });

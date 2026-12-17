@@ -17,6 +17,9 @@ jest.mock("../../../../../../data/agri-query-gateway", () => ({
 jest.mock("../../../../../../gis/agri-vegetation-data-source", () => ({
   getAgriVegetationIndicesLayer: jest.fn(),
 }));
+jest.mock("../../../../../../data/agri-bootstrap", () => ({
+  getAgriDashboardBootstrap: jest.fn(),
+}));
 jest.mock("../../localization-log", () => ({ agriLog: jest.fn(), debugCatch: jest.fn() }));
 
 import type { JimuMapView } from "jimu-arcgis";
@@ -25,6 +28,7 @@ import { DataSourceManager } from "jimu-core";
 import { getQueryableLayer, safeLoadMapImageTree } from "../../../../../../gis/feature-layer-data";
 import { getAgriTableDataLayer } from "../../../../../../gis/agri-table-data-source";
 import { dedupedQueryFeatures } from "../../../../../../data/agri-query-gateway";
+import { getAgriDashboardBootstrap } from "../../../../../../data/agri-bootstrap";
 import { getAgriVegetationIndicesLayer } from "../../../../../../gis/agri-vegetation-data-source";
 import { makeFakeHost, type FakeHost, type FakeHostInit } from "../../__test-utils__/fake-host";
 import {
@@ -156,11 +160,28 @@ describe("buildLayerViloyatIndex", () => {
     expect(h._viloyatKeyToLayerKeys).toEqual({ andijon: ["1", "2"], toshkent: ["1"] });
   });
 
-  it("falls back to the single featureLayer", async () => {
-    m(dedupedQueryFeatures).mockResolvedValue({ features: [] });
+  it("builds single-layer keys from the bootstrap without querying", async () => {
+    m(dedupedQueryFeatures).mockClear();
+    m(getAgriDashboardBootstrap).mockResolvedValue({
+      regionDistrictRows: [{ viloyat: "Andijon" }, { viloyat: "Toshkent" }],
+      turiCropRows: [],
+    });
     const h = makeFakeHost({ getLayerKey: () => "k", state: { featureLayer: asLayer({}), featureLayers: [] } });
     await buildLayerViloyatIndex(h);
-    expect(h._layerToViloyatKeys).toEqual({ k: [] });
+    expect(dedupedQueryFeatures).not.toHaveBeenCalled();
+    expect(h._layerToViloyatKeys).toEqual({ k: ["andijon", "toshkent"] });
+    expect(h._viloyatKeyToLayerKeys).toEqual({ andijon: ["k"], toshkent: ["k"] });
+  });
+
+  it("falls back to the query when the bootstrap fails or is empty", async () => {
+    m(dedupedQueryFeatures).mockReset().mockResolvedValue({ features: [{ attributes: { viloyat: "Buxoro" } }] });
+    const h = makeFakeHost({ getLayerKey: () => "k", state: { featureLayer: asLayer({}), featureLayers: [] } });
+    m(getAgriDashboardBootstrap).mockRejectedValueOnce(new Error("x"));
+    await buildLayerViloyatIndex(h);
+    expect(h._layerToViloyatKeys).toEqual({ k: ["buxoro"] });
+    m(getAgriDashboardBootstrap).mockResolvedValueOnce({ regionDistrictRows: [], turiCropRows: [] });
+    await buildLayerViloyatIndex(h);
+    expect(dedupedQueryFeatures).toHaveBeenCalledTimes(2);
   });
 });
 
