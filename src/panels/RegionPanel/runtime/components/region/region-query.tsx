@@ -12,6 +12,8 @@ import { resolveRegionAggregateView, applyRegionRowPercentages } from "../../../
 import { getTableStats } from "../../../../../data/agri-table-facts";
 import { selectRegionRows } from "../../../../../data/agri-table-facts-select";
 import type { AgriStatFeature } from "../../../../../data/agri-stats-store";
+import { getLandFacts, getLandScope, selectLandRegionRows } from "../../../../../data/agri-land-facts";
+import { getAgriDashboardBootstrap } from "../../../../../data/agri-bootstrap";
 import { messageOf } from "../../../../panel-filter-detail";
 
 import { getAgriReserveLandLayer } from "../../../../../gis/agri-reserve-land-data-source";
@@ -205,6 +207,29 @@ export const queryAggregates = async (host: RegionWidgetHost, groupField: string
 
   return regionAccumulatorToSortedRows(acc) as RegionalDataItem[];
 };
+type RegionPick = { rows: RegionalDataItem[]; totalArea: number };
+
+/** Reserve bars from the shared reserve land facts; null when they cannot answer. */
+const readReserveRegionRows = async (
+  filter: { yil: string; viloyat: string; lockedViloyat: string },
+  effectiveView: "viloyat" | "tuman",
+): Promise<RegionPick | null> => {
+  const scope = await getLandScope(filter);
+  if (!scope) return null;
+  const isTuman = effectiveView === "tuman";
+  if (isTuman && scope.region == null) return null;
+  const facts = await getLandFacts("reserve", filter.yil);
+  if (!facts) return null;
+  const regionNames: Record<number, string> = {};
+  for (const m of (await getAgriDashboardBootstrap()).regionDistrictRows || []) {
+    if (!(m.region in regionNames)) regionNames[m.region] = m.viloyat;
+  }
+  const picked = selectLandRegionRows(facts, {
+    region: isTuman ? scope.region : null,
+    regionNames,
+  });
+  return { rows: picked.rows as RegionalDataItem[], totalArea: picked.totalArea };
+};
 export const fetchRegionalData = async (host: RegionWidgetHost) => {
   if (!host._isMounted || host.state.connectionStatus !== "connected") {
     // No fetch started: do not let the dedupe key swallow the next real call.
@@ -252,7 +277,7 @@ export const fetchRegionalData = async (host: RegionWidgetHost) => {
     // Region ignores VH — never wait on vhUniqueids / flash empty under VH.
 
     // Shared table facts: one grouped query per year/scope feeds every panel.
-    // Region is never VH-scoped. Reserve bars always query their own layer.
+    // Region is never VH-scoped. Reserve bars read the shared land facts.
     let rows: RegionalDataItem[] | null = null;
     let packTotalArea: number | null = null;
     if (!host.state.reserveMode) {
@@ -266,6 +291,20 @@ export const fetchRegionalData = async (host: RegionWidgetHost) => {
         const picked = selectRegionRows(stats.rows, effectiveView);
         rows = picked.rows;
         packTotalArea = picked.totalArea;
+      }
+    } else {
+      const reserve = await readReserveRegionRows(
+        {
+          yil: currentFilters.yil,
+          viloyat: effectiveViloyat,
+          lockedViloyat: lockedViloyat || "",
+        },
+        effectiveView,
+      );
+      if (!isCurrent()) return;
+      if (reserve) {
+        rows = reserve.rows;
+        packTotalArea = reserve.totalArea;
       }
     }
     if (!rows) {

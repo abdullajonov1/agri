@@ -4,6 +4,7 @@ import { getAgriReserveLandLayer } from "../../../gis/agri-reserve-land-data-sou
 import { queryAgriTuriCropMappings } from "../../../gis/agri-table-data-source";
 import { getTuriCropLookupKey } from "../../../shared/agri-crop-labels";
 import { escapeArcGIS } from "../../../data/agri-sql";
+import { getLandFacts, getLandScope, selectLandCropRows } from "../../../data/agri-land-facts";
 
 /** Raw values a merged crop row came from — what the map filter matches. */
 export interface ReserveCropMatch {
@@ -119,9 +120,42 @@ export function buildReserveCropWhere(
   return parts.length === 1 ? parts[0] : `(${parts.join(" OR ")})`;
 }
 
+/** Crop rows from the shared reserve land facts; null when they cannot answer. */
+async function readReserveCropFacts(
+  layer: __esri.FeatureLayer,
+  scope: AgriLandScope,
+): Promise<ReserveCropRow[] | null> {
+  const landScope = await getLandScope({
+    yil: scope.yil,
+    viloyat: scope.viloyat,
+    tuman: scope.tuman,
+    lockedViloyat: scope.lockedViloyat,
+  });
+  if (!landScope) return null;
+  const facts = await getLandFacts("reserve", scope.yil);
+  if (!facts) return null;
+  const features: AgriStatFeature[] = selectLandCropRows(facts, {
+    region: landScope.region,
+    district: landScope.district,
+  }).map((r) => ({ attributes: { turi: r.turi, crop_id: r.cropId, sum_m: r.ha } }));
+  return shapeCropRows(layer, features);
+}
+
+async function shapeCropRows(
+  layer: __esri.FeatureLayer,
+  features: AgriStatFeature[],
+): Promise<ReserveCropRow[]> {
+  const needsNames = features.some((feature) =>
+    needsCropLookup(String(feature?.attributes?.turi ?? "").trim()),
+  );
+  const rows = toReserveCropRows(features, needsNames ? await cropNamesById() : new Map());
+  return rows.map((row) => ({ ...row, where: buildReserveCropWhere(layer, row.match) }));
+}
+
 export async function queryReserveCropRows(scope: AgriLandScope): Promise<ReserveCropRow[]> {
   const { layer } = await getAgriReserveLandLayer();
-  return queryLandCropRows(layer, scope, "maydon");
+  const fromFacts = await readReserveCropFacts(layer, scope);
+  return fromFacts ?? queryLandCropRows(layer, scope, "maydon");
 }
 
 /**
@@ -148,9 +182,5 @@ export async function queryLandCropRows(
     statMode: areaField ? "sum" : "count",
     areaField,
   });
-  const needsNames = features.some((feature) =>
-    needsCropLookup(String(feature?.attributes?.turi ?? "").trim()),
-  );
-  const rows = toReserveCropRows(features, needsNames ? await cropNamesById() : new Map());
-  return rows.map((row) => ({ ...row, where: buildReserveCropWhere(layer, row.match) }));
+  return shapeCropRows(layer, features);
 }
