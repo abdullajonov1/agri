@@ -325,6 +325,29 @@ describe("fetchData", () => {
     await dh.fetchData(host);
     expect(host.state.records.map((r) => r.objectid)).toEqual([1, 3]);
   });
+  test("a tuman filter loads all rows in one query and pages in memory", async () => {
+    mockFacts.mockResolvedValue({ count: 25 });
+    const features = Array.from({ length: 25 }, (_, i) => ({ attributes: { OID: i + 1, uniqueid: `u${i + 1}`, tuman: "T" } }));
+    const layer = makeLayer({ queryFeatures: jest.fn(() => Promise.resolve({ features })) });
+    const host = wired(connectedTable({ featureLayer: asLayer(layer), regionalFilters: reg({ yil: "2024", tuman: "T" }) }), {
+      getMaydonSortFieldName: (): string | null => null,
+      normalizeUniqueidKey: (s: string): string => s,
+      buildWhereClause: jest.fn((): string => "yil=2024 AND district=1"),
+    });
+    await dh.fetchData(host);
+    expect(host.state.totalRecordCount).toBe(25);
+    expect(host.state.records).toHaveLength(10);
+    await dh.fetchData(host, { preservePage: true });
+    host.state.currentPage = 3;
+    await dh.fetchData(host, { preservePage: true });
+    expect(host.state.records).toHaveLength(5);
+    expect(host.state.currentPage).toBe(3);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(layer.queryFeatureCount).not.toHaveBeenCalled();
+    const q = layer.queryFeatures.mock.calls[0][0] as Record<string, unknown>;
+    expect(q.resultType).toBe("standard");
+    expect(q).not.toHaveProperty("num");
+  });
   test("pending scroll: scrolls when record present, else ensures visibility", async () => {
     const layer = makeLayer({ queryFeatures: jest.fn(() => Promise.resolve({ features: [{ attributes: { OID: 1, uniqueid: "u1" } }] })) });
     const present = wired(connectedTable({ featureLayer: asLayer(layer) }), {

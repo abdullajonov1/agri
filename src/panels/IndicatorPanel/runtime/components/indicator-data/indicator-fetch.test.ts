@@ -388,6 +388,16 @@ describe("fetchData sum", () => {
     expect(host.state.vegetationArea).toBe(10);
   });
 
+  it("sends no layer query for a status with ids and a selected uniqueid", async () => {
+    mockShared.mockResolvedValue(7.25);
+    const layer = makeLayer(null);
+    const { host } = setup({ selectedVegetationStatus: "Alo", vhUniqueids: ["a"], selectedUniqueid: "a" }, sumCfg, { _canonicalFeatureLayer: asLayer(layer) });
+    await fetchData(host);
+    expect(host.state.vegetationArea).toBe(7.3);
+    expect(mockOutStat).not.toHaveBeenCalled();
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
+  });
+
   it("does not probe the id format when the total comes from a shared source", async () => {
     mockShared.mockResolvedValue(19750);
     const prepare = jest.fn(async (): Promise<void> => undefined);

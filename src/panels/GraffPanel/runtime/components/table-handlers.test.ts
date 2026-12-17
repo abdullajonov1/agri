@@ -5,6 +5,7 @@ jest.mock("../../../../gis/agri-table-data-source", () => ({
 const mockScope = jest.fn();
 jest.mock("../../../../data/agri-table-facts", () => ({
   resolveTableScope: (f: unknown): unknown => mockScope(f),
+  getTableStats: (): unknown => Promise.resolve({ count: 100 }),
 }));
 
 const mockFarmerFields = jest.fn();
@@ -35,6 +36,8 @@ const makeHost = (state: Partial<AgriGraffWidgetState> = {}, extra: Record<strin
       totalRecordCount: 100,
       loading: false,
       tableSort: null,
+      regionalFilters: { viloyat: "", tuman: "", yil: "", uzspace: "", vh: "" },
+      vhUniqueids: null,
       ...state,
     },
     RECORDS_PER_PAGE: 10,
@@ -51,6 +54,10 @@ const makeHost = (state: Partial<AgriGraffWidgetState> = {}, extra: Record<strin
     buildWhereClause: (): string => "year=2024",
     buildUniqueidWhere: (id: string): string => `uniqueid='${id}'`,
     getMaydonSortFieldName: (): string | null => "maydon",
+    getTableOrderByFields: (): string[] => ["objectid"],
+    getConfiguredFilterFields: (): string[] => ["tuman"],
+    getDisplayFields: (): string[] => ["uniqueid", "maydon"],
+    getStatusFieldNameForCurrentDate: (): string | null => null,
     ...extra,
   } as unknown as GraffWidgetHost;
   host.setState = ((patch: StatePatch, cb?: () => void): void => {
@@ -260,6 +267,70 @@ describe("resolveTablePageForUniqueid", () => {
     ).resolves.toBe(3);
     expect(queryFeatures).not.toHaveBeenCalled();
     expect(queryFeatureCount).not.toHaveBeenCalled();
+  });
+
+  describe("loaded filter rows", () => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({
+      attributes: { objectid: i + 1, uniqueid: `{U${i + 1}}` },
+    }));
+    const tumanState = (layer: __esri.FeatureLayer): StatePatch => ({
+      featureLayer: layer,
+      regionalFilters: { viloyat: "A", tuman: "T", yil: "2024", uzspace: "", vh: "" },
+    });
+
+    test("a map pick on another page needs no query once the rows are loaded", async () => {
+      const { layer, queryFeatures, queryFeatureCount } = makeLayer([{ features: rows }], 0);
+      const host = makeHost(tumanState(layer));
+      await expect(resolveTablePageForUniqueid(host, "u23")).resolves.toBe(3);
+      await expect(resolveTablePageForUniqueid(host, "u1")).resolves.toBe(1);
+      expect(queryFeatures).toHaveBeenCalledTimes(1);
+      expect(queryFeatureCount).not.toHaveBeenCalled();
+    });
+
+    test("a field outside the filter has no page and sends no fallback query", async () => {
+      const { layer, queryFeatures, queryFeatureCount } = makeLayer([{ features: rows }], 0);
+      const host = makeHost(tumanState(layer));
+      await expect(resolveTablePageForUniqueid(host, "other")).resolves.toBeNull();
+      expect(queryFeatures).toHaveBeenCalledTimes(1);
+      expect(queryFeatureCount).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("status ids of a filter too big to load", () => {
+    const bigIds = Array.from({ length: 10001 }, (_, i) => `{ID${i}}`);
+    const statusState = (layer: __esri.FeatureLayer, over: StatePatch = {}): StatePatch => ({
+      featureLayer: layer,
+      regionalFilters: { viloyat: "A", tuman: "", yil: "2024", uzspace: "", vh: "st" },
+      vhUniqueids: bigIds,
+      ...over,
+    });
+
+    test("an id in the list skips the in-filter query", async () => {
+      mockRecord.mockResolvedValue({ objectid: 50, yil: "2024", region: "1727" });
+      const { layer, queryFeatures, queryFeatureCount } = makeLayer([], 25);
+      const host = makeHost(statusState(layer));
+      await expect(resolveTablePageForUniqueid(host, "id7")).resolves.toBe(3);
+      expect(queryFeatures).not.toHaveBeenCalled();
+      expect(queryFeatureCount).toHaveBeenCalledTimes(1);
+    });
+
+    test("an id outside the list has no page and sends no query", async () => {
+      const { layer, queryFeatures, queryFeatureCount } = makeLayer([], 25);
+      const host = makeHost(statusState(layer));
+      await expect(resolveTablePageForUniqueid(host, "nope")).resolves.toBeNull();
+      expect(mockRecord).not.toHaveBeenCalled();
+      expect(queryFeatures).not.toHaveBeenCalled();
+      expect(queryFeatureCount).not.toHaveBeenCalled();
+    });
+
+    test("with a category filter the list alone decides nothing", async () => {
+      const { layer, queryFeatures } = makeLayer([{ features: [{ attributes: { objectid: 60 } }] }], 0);
+      const host = makeHost(
+        statusState(layer, { regionalFilters: { viloyat: "A", tuman: "", yil: "2024", uzspace: "x", vh: "st" } }),
+      );
+      await resolveTablePageForUniqueid(host, "nope");
+      expect(queryFeatures).toHaveBeenCalled();
+    });
   });
 
   test("fallback: id outside filter returns null; inside filter works", async () => {

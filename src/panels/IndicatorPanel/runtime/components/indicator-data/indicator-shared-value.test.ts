@@ -130,8 +130,32 @@ describe("resolveSharedIndicatorValue", () => {
     });
   });
 
-  it("falls back for VH with a polygon selected", async () => {
-    expect(await run({ selectedVegetationStatus: "4-Past", selectedUniqueid: "x" }, sumCfg, 5)).toBeNull();
+  describe("VH with a polygon selected", () => {
+    const vhState = { selectedVegetationStatus: "4-Past", selectedUniqueid: "ab-1", vhUniqueids: ["{AB-1}", "cd-2"] };
+
+    it("uses the loaded record when the field is in the status list", async () => {
+      expect(await run(vhState, sumCfg, 5)).toBe(7.25);
+      expect(mockRecord).toHaveBeenCalledWith("ab-1");
+    });
+
+    it("matches braced and upper-case ids", async () => {
+      expect(await run({ ...vhState, selectedUniqueid: "{CD-2}" }, sumCfg, 5)).toBe(7.25);
+    });
+
+    it("returns 0 without a record lookup when the field is not in the list", async () => {
+      expect(await run({ ...vhState, selectedUniqueid: "zz-9" }, sumCfg, 5)).toBe(0);
+      expect(mockRecord).not.toHaveBeenCalled();
+    });
+
+    it("returns null while the id list is pending", async () => {
+      expect(await run({ ...vhState, vhUniqueids: null }, sumCfg, 5)).toBeNull();
+      expect(mockRecord).not.toHaveBeenCalled();
+    });
+
+    it("returns 0 when the record crop is not a selected crop", async () => {
+      mockRecord.mockResolvedValue({ maydon: 4, yil: "2025", turi: "Paxta" });
+      expect(await run({ ...vhState, selectedYerToifalari: ["Bugdoy"] }, sumCfg, 5)).toBe(0);
+    });
   });
 
   it.each<[string, Partial<VegetationStatsWidgetState>, IndicatorConfig]>([
