@@ -57,6 +57,15 @@ describe("queryVegetationRegionalTimeseries summary routing", () => {
     expect(layer.queryFeatures).not.toHaveBeenCalled();
   });
 
+  test("treats an empty summary as the final answer", async () => {
+    summaryMock.mockResolvedValue([]);
+    const layer = useLayer(() => [{ raster_date: 1, ndvi: 0.1 }]);
+    await expect(
+      queryVegetationRegionalTimeseries({ ...window, region: 1724 }),
+    ).resolves.toEqual([]);
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
+  });
+
   test("falls back to the raw query when summary returns null", async () => {
     summaryMock.mockResolvedValue(null);
     const layer = useLayer(() => [{ raster_date: 1, ndvi: 0.1 }]);
@@ -90,6 +99,13 @@ describe("queryVegetationAvailableDates summary routing", () => {
       "2024-01-15",
     ]);
     expect(datesMock).toHaveBeenCalledWith({ region: 1724, district: undefined });
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
+  });
+
+  test("treats empty summary dates as the final answer", async () => {
+    datesMock.mockResolvedValue([]);
+    const layer = useLayer(() => [{ raster_date: Date.UTC(2024, 0, 5) }]);
+    await expect(queryVegetationAvailableDates({ region: 1724 })).resolves.toEqual([]);
     expect(layer.queryFeatures).not.toHaveBeenCalled();
   });
 

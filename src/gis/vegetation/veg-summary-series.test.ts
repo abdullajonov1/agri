@@ -143,9 +143,14 @@ describe("queryIndexSummaryTimeseries", () => {
     expect(await queryIndexSummaryTimeseries(BASE)).toBeNull();
     expect(esriRequestMock).toHaveBeenCalledTimes(2);
   });
-  test("empty features returns null", async () => {
+  test("empty features is a final empty answer: one request, memory-cached, not persisted", async () => {
     esriRequestMock.mockResolvedValue({ data: { features: [] } });
-    expect(await queryIndexSummaryTimeseries(BASE)).toBeNull();
+    expect(await queryIndexSummaryTimeseries(BASE)).toEqual([]);
+    expect(await queryIndexSummaryTimeseries(BASE)).toEqual([]);
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+    vegetationSummaryTimeseriesCache.clear();
+    expect(await queryIndexSummaryTimeseries(BASE)).toEqual([]);
+    expect(esriRequestMock).toHaveBeenCalledTimes(2);
   });
   test("access 1=0 returns empty array without request", async () => {
     getAccessWhereMock.mockReturnValue("1=0");
@@ -195,9 +200,11 @@ describe("queryIndexSummaryAvailableDates", () => {
     expect(await queryIndexSummaryAvailableDates({ district: 3 })).toBeNull();
     expect(esriRequestMock).toHaveBeenCalledTimes(2);
   });
-  test("zero features returns null", async () => {
+  test("zero features returns [] and is requested once", async () => {
     esriRequestMock.mockResolvedValue({ data: { features: [] } });
-    expect(await queryIndexSummaryAvailableDates({ district: 3 })).toBeNull();
+    expect(await queryIndexSummaryAvailableDates({ district: 3 })).toEqual([]);
+    expect(await queryIndexSummaryAvailableDates({ district: 3 })).toEqual([]);
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
   });
   test("untranslatable access returns null, 1=0 returns [] without request", async () => {
     getAccessWhereMock.mockReturnValue("turi='x'");
@@ -237,11 +244,19 @@ describe("merged region series and dates", () => {
     respond([row(1), row(2, 0)]);
     expect(await queryIndexSummaryAvailableDates({ region: 3 })).toEqual(["2025-04-01"]);
   });
-  test("empty year after filtering returns null", async () => {
+  test("empty year after filtering returns [] from the shared scope request", async () => {
     respond([row(1)]);
     expect(
       await queryIndexSummaryTimeseries({ startDate: "2026-01-01", endDate: "2026-12-31", region: 3 }),
-    ).toBeNull();
+    ).toEqual([]);
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+  });
+  test("empty scope returns [] for series and dates with one request", async () => {
+    respond([]);
+    expect(await queryIndexSummaryTimeseries(REGION_BASE)).toEqual([]);
+    expect(await queryIndexSummaryAvailableDates({ region: 3 })).toEqual([]);
+    expect(await queryIndexSummaryTimeseries(REGION_BASE)).toEqual([]);
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
   });
   test("crop request keeps its own where", async () => {
     respond([row(1)]);
