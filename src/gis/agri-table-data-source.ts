@@ -64,16 +64,23 @@ export async function getAgriTableDataLayer(): Promise<AgriTableLayerHandle> {
   return getAgriTableDataLayerCached();
 }
 
-/**
- * Looks up a single Agri_table_data record by its uniqueid — the join key
- * used by AgriPopup after resolving the clicked polygon on the spatial layer.
- */
-export async function queryAgriRecordByUniqueId(
-  uniqueId: string,
-): Promise<AgriAttributes | null> {
-  const raw = String(uniqueId ?? "").trim();
-  if (!raw) return null;
+const RECORD_CACHE_MAX_ENTRIES = 64;
+const RECORD_CACHE_TTL_MS = 10 * 60 * 1000;
 
+interface AgriRecordCacheEntry {
+  promise: Promise<AgriAttributes | null>;
+  createdAt: number;
+}
+
+const agriRecordCache = new Map<string, AgriRecordCacheEntry>();
+
+function recordCacheKey(raw: string): string {
+  return raw.replace(/[{}]/g, "").trim().toLowerCase();
+}
+
+async function fetchAgriRecordByUniqueId(
+  raw: string,
+): Promise<AgriAttributes | null> {
   const { layer } = await getAgriTableDataLayer();
   const query = layer.createQuery();
   query.where = `${AGRI_TABLE_JOIN_FIELD}='${escapeAgriValue(raw)}'`;
@@ -84,6 +91,43 @@ export async function queryAgriRecordByUniqueId(
   const result = await layer.queryFeatures(query);
   const feature = result?.features?.[0];
   return feature?.attributes ?? null;
+}
+
+/**
+ * Looks up a single Agri_table_data record by its uniqueid — the join key
+ * used by AgriPopup after resolving the clicked polygon on the spatial layer.
+ * Requests are shared and cached (uniqueid is unique in the table).
+ */
+export function queryAgriRecordByUniqueId(
+  uniqueId: string,
+): Promise<AgriAttributes | null> {
+  const raw = String(uniqueId ?? "").trim();
+  if (!raw) return Promise.resolve(null);
+
+  const key = recordCacheKey(raw);
+  const now = Date.now();
+  const cached = agriRecordCache.get(key);
+  if (cached && now - cached.createdAt <= RECORD_CACHE_TTL_MS) {
+    return cached.promise;
+  }
+  agriRecordCache.delete(key);
+
+  const promise = fetchAgriRecordByUniqueId(raw);
+  const evict = (): void => {
+    if (agriRecordCache.get(key)?.promise === promise) {
+      agriRecordCache.delete(key);
+    }
+  };
+  agriRecordCache.set(key, { promise, createdAt: now });
+  while (agriRecordCache.size > RECORD_CACHE_MAX_ENTRIES) {
+    const oldest = agriRecordCache.keys().next().value;
+    if (oldest === undefined) break;
+    agriRecordCache.delete(oldest);
+  }
+  promise.then((value) => {
+    if (value === null) evict();
+  }, evict);
+  return promise;
 }
 
 const AGRI_QUERY_PAGE_SIZE = 2000;
@@ -377,6 +421,7 @@ let agriTuriCropMappingsPromise: Promise<AgriTuriCropMappingRow[]> | null =
 export function resetAgriTableMappingCaches(): void {
   agriRegionDistrictMappingsPromise = null;
   agriTuriCropMappingsPromise = null;
+  agriRecordCache.clear();
 }
 
 // Guarded: tests may mock the access module without the listener registry.
