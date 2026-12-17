@@ -2,6 +2,7 @@ import { vegAccessCacheTag, type VegetationAvgNdviUniqueRow, agriVhLog, type Veg
 import type { AgriQueryableLayer } from "../../types/agri-layer";
 import { queryVegetationAvgNdviByUniqueIdOnce, queryVegetationAvgNdviByUniqueIdPaged } from "./veg-series";
 import { queryVegetationStatusCountsByStatus, listRegionsForProcessedDay, countDistinctUniqueIdsByRegionParallel, countDistinctViaOidCursor, fetchLastProcessedAtCalendarWindow } from "./veg-status";
+import { fetchRecentRegionDayWindow } from "./status/status-calendar";
 import { dateEqualsClause, escapeArcGIS } from "../../data/agri-sql";
 import { rememberAsync } from "../../data/agri-persistent-cache";
 import { asStatisticDefinitions } from "../../shared/agri-plain-object";
@@ -301,6 +302,37 @@ async function countDistinctUniqueIdsForProcessedDay(
     pageSize,
   );
 }
+/** Distinct uniqueid counts for regions already known from the grouped query. */
+async function countDistinctForKnownRegions(
+  layer: AgriQueryableLayer,
+  dateField: string,
+  regionField: string,
+  uniqueIdField: string,
+  oidField: string,
+  ymd: string,
+  regions: string[],
+): Promise<Map<string, number>> {
+  if (!regions.length) return new Map();
+  const where = processedAtTashkentDayWhere(dateField, ymd);
+  const counts = await countDistinctUniqueIdsByRegionParallel(
+    layer,
+    where,
+    regionField,
+    uniqueIdField,
+    regions,
+    ymd,
+  );
+  if (counts) return counts;
+  return countDistinctViaOidCursor(
+    layer,
+    where,
+    regionField,
+    uniqueIdField,
+    oidField,
+    ymd,
+    resolveVegetationUniqueIdPageSize(layer),
+  );
+}
 export async function queryVegetationRecentDayRegionCounts(
   dayCount = 5,
 ): Promise<VegetationRecentDayGroup[]> {
@@ -329,11 +361,15 @@ export async function queryVegetationRecentDayRegionCounts(
         "uniqueid";
       const oidField = String(layer.objectIdField || "objectid");
 
-      const selectedDates = await fetchLastProcessedAtCalendarWindow(
+      const grouped = await fetchRecentRegionDayWindow(
         layer,
         dateField,
+        regionField,
         n,
       );
+      const selectedDates =
+        grouped?.days ??
+        (await fetchLastProcessedAtCalendarWindow(layer, dateField, n));
       if (!selectedDates.length) {
         agriNotifyLog("query:no-dates");
         return [];
@@ -341,14 +377,25 @@ export async function queryVegetationRecentDayRegionCounts(
 
       const groups = await Promise.all(
         selectedDates.map(async (date) => {
-          const regionMap = await countDistinctUniqueIdsForProcessedDay(
-            layer,
-            dateField,
-            regionField,
-            uniqueIdField,
-            oidField,
-            date,
-          );
+          const knownRegions = grouped?.regionsByDay.get(date);
+          const regionMap = grouped
+            ? await countDistinctForKnownRegions(
+                layer,
+                dateField,
+                regionField,
+                uniqueIdField,
+                oidField,
+                date,
+                Array.from(knownRegions ?? []),
+              )
+            : await countDistinctUniqueIdsForProcessedDay(
+                layer,
+                dateField,
+                regionField,
+                uniqueIdField,
+                oidField,
+                date,
+              );
           const regions: VegetationRecentRegionRow[] = Array.from(
             regionMap.entries(),
           )
