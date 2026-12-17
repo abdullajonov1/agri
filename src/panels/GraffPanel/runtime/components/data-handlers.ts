@@ -164,6 +164,36 @@ export const getUniqueValues = async (host: GraffWidgetHost, fieldName: string):
   }
 };
 
+const COUNT_CACHE_MAX = 30;
+const COUNT_CACHE_TTL_MS = 10 * 60 * 1000;
+interface CountEntry {
+  count: number;
+  at: number;
+}
+const countCaches = new WeakMap<object, Map<string, CountEntry>>();
+
+/** Total row count for a WHERE, cached per layer so paging does not repeat it. */
+async function getTotalCount(layer: __esri.FeatureLayer, where: string): Promise<number> {
+  const cache = countCaches.get(layer) ?? new Map<string, CountEntry>();
+  countCaches.set(layer, cache);
+  const hit = cache.get(where);
+  if (hit && Date.now() - hit.at < COUNT_CACHE_TTL_MS) return hit.count;
+  try {
+    const countQuery = layer.createQuery();
+    countQuery.where = where;
+    const count = Number(await layer.queryFeatureCount(countQuery)) || 0;
+    if (cache.size >= COUNT_CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(where, { count, at: Date.now() });
+    return count;
+  } catch {
+    cache.clear();
+    return 0;
+  }
+}
+
 export const fetchData = async (host: GraffWidgetHost, opts?: { preservePage?: boolean }) => {
   if (!host._isMounted) return;
   // Bump before any early return so an older in-flight request is invalidated.
@@ -283,18 +313,20 @@ export const fetchData = async (host: GraffWidgetHost, opts?: { preservePage?: b
       ]),
     );
 
-    let totalCount = 0;
-    try {
-      const countQuery = featureLayer.createQuery();
-      countQuery.where = whereClause;
-      totalCount = Number(await featureLayer.queryFeatureCount(countQuery)) || 0;
-    } catch {
-      totalCount = 0;
-    }
+    const pendingId = String(host._pendingScrollUniqueid || "").trim();
+    const target =
+      !preservePage && pendingId
+        ? ((await host.resolveTablePageForUniqueid(pendingId)) ?? null)
+        : null;
+    if (isStale()) return;
+    if (pendingId && target === null) host._pendingScrollUniqueid = null;
+    const wantedPage = target ?? page;
+
+    const totalCount = await getTotalCount(featureLayer, whereClause);
     if (isStale()) return;
 
     const totalPages = Math.max(1, Math.ceil(totalCount / host.RECORDS_PER_PAGE) || 1);
-    const safePage = Math.min(page, totalPages);
+    const safePage = Math.min(wantedPage, totalPages);
 
     const q = featureLayer.createQuery();
     q.where = whereClause;
@@ -372,7 +404,8 @@ export const fetchData = async (host: GraffWidgetHost, opts?: { preservePage?: b
         /* Only pending scroll (map/search/initial pick) may jump pages.
            Lasting selecteduniqueid must NOT force page back — otherwise
            pagination after table selection always snaps to the selected row. */
-        const pending = String(host._pendingScrollUniqueid || "").trim();
+        // A selection made while this page was loading wins over the captured one.
+        const pending = String(host._pendingScrollUniqueid || "").trim() || pendingId;
         if (!pending) return;
         if (
           host.state.records.some((record) =>
@@ -383,6 +416,8 @@ export const fetchData = async (host: GraffWidgetHost, opts?: { preservePage?: b
           host._pendingScrollUniqueid = null;
           return;
         }
+        // Lookup already failed above: do not repeat it.
+        if (target === null && pending === pendingId) return;
         void host.ensureSelectedRowVisible(pending);
       },
     );
