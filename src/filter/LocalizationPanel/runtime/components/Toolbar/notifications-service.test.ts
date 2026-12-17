@@ -15,7 +15,7 @@ import {
   queryVegetationRecentDayRegionCounts,
   type VegetationRecentDayGroup,
 } from "../../../../../gis/agri-vegetation-data-source";
-import { makeFakeHost } from "../__test-utils__/fake-host";
+import { makeFakeHost, type FakeHost } from "../__test-utils__/fake-host";
 import {
   beginNotificationPrefetch,
   formatFieldCount,
@@ -83,12 +83,21 @@ describe("notifications-service", () => {
       expect(begin).not.toHaveBeenCalled();
     });
 
-    test("starts prefetch after two frames once ready", () => {
+    test("marks widgets ready but does not prefetch while the menu is closed", () => {
+      const begin = jest.fn();
+      const host = makeFakeHost({ beginNotificationPrefetch: begin });
+      onDashboardPackForNotifications(host, { phase: "ready", filter: { yil: "2025" } });
+      expect(host._notificationWidgetsReady).toBe(true);
+      expect(begin).not.toHaveBeenCalled();
+    });
+
+    test("prefetches once after two frames when ready with the notifications menu open", () => {
       const begin = jest.fn();
       const cancel = jest.spyOn(window, "cancelAnimationFrame").mockImplementation((): void => undefined);
       const host = makeFakeHost({
         beginNotificationPrefetch: begin,
         _notificationPaintFrame: 3,
+        state: { openToolbarMenu: "notifications" },
       });
       onDashboardPackForNotifications(host, { phase: "ready", filter: { yil: "2025" } });
       expect(cancel).toHaveBeenCalledWith(3);
@@ -98,6 +107,35 @@ describe("notifications-service", () => {
       onDashboardPackForNotifications(host, { phase: "error", filter: { yil: "2025" } });
       expect(begin).toHaveBeenCalledTimes(1);
       cancel.mockRestore();
+    });
+
+    test("opening the menu after ready loads the feed exactly once", async () => {
+      const load = jest.fn(() => Promise.resolve());
+      peekMock.mockReturnValue(null);
+      const host: FakeHost = makeFakeHost({
+        loadNotificationFeed: load,
+        beginNotificationPrefetch: () => beginNotificationPrefetch(host),
+      });
+      onDashboardPackForNotifications(host, { phase: "ready", filter: { yil: "2025" } });
+      expect(load).not.toHaveBeenCalled();
+      host.setState({ openToolbarMenu: "notifications" });
+      onNotificationsMenuOpened(host);
+      onNotificationsMenuOpened(host);
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    test("menu opened before ready loads once when the dashboard becomes ready", () => {
+      const load = jest.fn(() => Promise.resolve());
+      peekMock.mockReturnValue(null);
+      const host: FakeHost = makeFakeHost({
+        loadNotificationFeed: load,
+        beginNotificationPrefetch: () => beginNotificationPrefetch(host),
+        state: { openToolbarMenu: "notifications" },
+      });
+      onNotificationsMenuOpened(host);
+      expect(load).not.toHaveBeenCalled();
+      onDashboardPackForNotifications(host, { phase: "ready", filter: { yil: "2025" } });
+      expect(load).toHaveBeenCalledTimes(1);
     });
 
     test("does not prefetch when unmounted before paint", () => {
