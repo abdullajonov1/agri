@@ -10,6 +10,8 @@ jest.mock("../../../../../../gis/feature-layer-data", () => ({
 }));
 jest.mock("../../../../../../gis/agri-table-data-source", () => ({
   getAgriTableDataLayer: jest.fn(),
+  getAgriTableDataUrl: jest.fn(),
+  queryAgriTableYears: jest.fn(),
 }));
 jest.mock("../../../../../../data/agri-query-gateway", () => ({
   dedupedQueryFeatures: jest.fn(),
@@ -26,7 +28,7 @@ import type { JimuMapView } from "jimu-arcgis";
 import type { DataSource, IMDataSourceInfo, IMUseDataSource } from "jimu-core";
 import { DataSourceManager } from "jimu-core";
 import { getQueryableLayer, safeLoadMapImageTree } from "../../../../../../gis/feature-layer-data";
-import { getAgriTableDataLayer } from "../../../../../../gis/agri-table-data-source";
+import { getAgriTableDataLayer, getAgriTableDataUrl, queryAgriTableYears } from "../../../../../../gis/agri-table-data-source";
 import { dedupedQueryFeatures } from "../../../../../../data/agri-query-gateway";
 import { getAgriDashboardBootstrap } from "../../../../../../data/agri-bootstrap";
 import { getAgriVegetationIndicesLayer } from "../../../../../../gis/agri-vegetation-data-source";
@@ -398,6 +400,30 @@ describe("getUniqueValues / flDistinctFromLayer / fetchFilterOptions", () => {
     });
     expect(await getUniqueValues(h, "yil")).toEqual(["1", "2", "10"]);
     expect(await getUniqueValues(h, "tuman")).toEqual(["1", "10", "2"]);
+  });
+
+  describe("years of Agri_table_data", () => {
+    const TABLE_URL = "https://x/Agri_table_data/FeatureServer/2";
+    const tableHost = (url: string): FakeHost => makeFakeHost({
+      flDistinctFromLayer: jest.fn(() => Promise.resolve(["2025"])),
+      state: { featureLayers: [asLayer({ url, layerId: 2 })] },
+    });
+
+    it("come from the shared catalog without a layer query", async () => {
+      m(getAgriTableDataUrl).mockReturnValue(TABLE_URL);
+      m(queryAgriTableYears).mockResolvedValue(["2025", "2026"]);
+      const h = tableHost("https://x/Agri_table_data/FeatureServer");
+      expect(await getUniqueValues(h, "yil")).toEqual(["2025", "2026"]);
+      expect(h.flDistinctFromLayer).not.toHaveBeenCalled();
+    });
+
+    it("fall back to the layer query on failure or for another layer", async () => {
+      m(getAgriTableDataUrl).mockReturnValue(TABLE_URL);
+      m(queryAgriTableYears).mockRejectedValue(new Error("offline"));
+      expect(await getUniqueValues(tableHost(TABLE_URL), "yil")).toEqual(["2025"]);
+      expect(await getUniqueValues(tableHost("https://x/other/FeatureServer/0"), "yil")).toEqual(["2025"]);
+      expect(queryAgriTableYears).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("flDistinctFromLayer filters blanks, sorts and swallows errors", async () => {

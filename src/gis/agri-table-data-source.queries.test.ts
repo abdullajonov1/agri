@@ -262,6 +262,26 @@ describe("mapping queries", () => {
     expect(await loadFresh().queryAgriTuriCropMappings()).toEqual([{ turi: "Paxta", cropId: "2" }]);
   });
 
+  test("crops and years share one query, and none runs after a reload", async () => {
+    localStorage.clear();
+    const layer = useLayer([[
+      { yil: "2026", turi: "Paxta", crop_id: 2 },
+      { yil: "2025", turi: "Paxta", crop_id: 2 },
+      { yil: "2025", turi: "Bug'doy", crop_id: 3 },
+    ]]);
+    const m = loadFresh();
+    const [crops, years] = await Promise.all([m.queryAgriTuriCropMappings(), m.queryAgriTableYears()]);
+    expect(crops).toEqual([{ turi: "Paxta", cropId: "2" }, { turi: "Bug'doy", cropId: "3" }]);
+    expect(years).toEqual(["2025", "2026"]);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+
+    const reloaded = loadFresh();
+    expect(await reloaded.queryAgriTableYears()).toEqual(["2025", "2026"]);
+    expect(await reloaded.queryAgriTuriCropMappings()).toEqual(crops);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    localStorage.clear();
+  });
+
   test("failed mapping queries are not cached", async () => {
     layerRef.loadError = new Error("offline");
     const m = loadFresh();

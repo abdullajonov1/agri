@@ -3,10 +3,11 @@ import type { AgriMapLayer } from "../../../../../localization/agri-map-layer";
 import { featureAttributes } from "../../../../../localization/agri-map-layer";
 import { firstCollectionArray } from "../../../../../../gis/agri-layer-types";
 import { type JimuMapView } from "jimu-arcgis";
-import { agriLog } from "../../localization-log";
+import { agriLog, debugCatch } from "../../localization-log";
 import { safeLoadMapImageTree, getQueryableLayer } from "../../../../../../gis/feature-layer-data";
 import { DataSourceManager, type DataSource, type QueriableDataSource, type IMDataSourceInfo, type IMUseDataSource } from "jimu-core";
-import { getAgriTableDataLayer } from "../../../../../../gis/agri-table-data-source";
+import { getAgriTableDataLayer, getAgriTableDataUrl, queryAgriTableYears } from "../../../../../../gis/agri-table-data-source";
+import { getQueryUrl } from "../../../../../../gis/feature-layer/query-cache";
 import { dedupedQueryFeatures } from "../../../../../../data/agri-query-gateway";
 import { getAgriDashboardBootstrap } from "../../../../../../data/agri-bootstrap";
 import { getAgriVegetationIndicesLayer } from "../../../../../../gis/agri-vegetation-data-source";
@@ -487,6 +488,19 @@ export const runInitialDataLoad = (host: LocalizationHost): Promise<void> => {
 };
 /* ---------------------- Filter Options ---------------------- */
 
+/** Years from the shared table catalog; [] when the layer is not Agri_table_data. */
+const readSharedTableYears = async (layers: __esri.FeatureLayer[]): Promise<string[]> => {
+  const isTable =
+    layers.length === 1 && getQueryUrl(layers[0]) === `${getAgriTableDataUrl()}/query`;
+  if (!isTable) return [];
+  try {
+    return await queryAgriTableYears();
+  } catch (err) {
+    debugCatch("filterOptions:shared-years-failed", err);
+    return [];
+  }
+};
+
 export const getUniqueValues = async (host: LocalizationHost, fieldName: string): Promise<string[]> => {
   const layers = host.state.featureLayers?.length
     ? host.state.featureLayers
@@ -494,6 +508,11 @@ export const getUniqueValues = async (host: LocalizationHost, fieldName: string)
       ? [host.state.featureLayer]
       : [];
   if (!layers.length) return [];
+
+  if (fieldName.toLowerCase() === "yil") {
+    const years = await readSharedTableYears(layers);
+    if (years.length) return years;
+  }
 
   const perLayer = await Promise.all(
     layers.map((layer) => host.flDistinctFromLayer(layer, fieldName, "1=1")),
