@@ -4,7 +4,11 @@
 import { type AllWidgetProps, React } from "jimu-core";
 import AgriDashboardSpinner from "../../../shared/AgriDashboardSpinner";
 import AgriAnimatedCount from "../../../shared/AgriAnimatedCount";
-import { getAgriTableDataLayer } from "../../../gis/agri-table-data-source";
+import {
+  getAgriTableDataLayer,
+  queryAgriRecordByUniqueId,
+} from "../../../gis/agri-table-data-source";
+import { getTableStats } from "../../../data/agri-table-facts";
 import { eqAposSmart, normalizeApos } from "../../../data/agri-sql";
 import { buildIndicatorStatsWhere } from "../../../controller/agri-where-builder";
 import { bindMasterFilter } from "../../../data/agri-filter-bus";
@@ -221,6 +225,28 @@ export default class AgriIndicatorYield extends React.PureComponent<
     return where;
   }
 
+  /** Shared-store yield: number/null when resolved, undefined to fall back to the layer query. */
+  private async readSharedYield(): Promise<number | null | undefined> {
+    const { yil, viloyat, tuman, turlar, uniqueid, lockedViloyat } = this.state;
+    if (uniqueid) {
+      if (turlar.length > 0) return undefined;
+      const row = await queryAgriRecordByUniqueId(uniqueid);
+      if (!row || !String(row.yil ?? "").startsWith(yil)) return undefined;
+      const yld = row.yld;
+      if (yld == null || yld === "") return null;
+      const n = Number(yld);
+      return Number.isFinite(n) ? n : null;
+    }
+    const stats = await getTableStats({
+      yil,
+      viloyat,
+      tuman,
+      turlar,
+      lockedViloyat: lockedViloyat ?? undefined,
+    });
+    return stats ? stats.avgYield : undefined;
+  }
+
   private readonly fetchValue = async (): Promise<void> => {
     const { layer, connectionStatus, yil } = this.state;
     if (!layer || connectionStatus !== "connected") return;
@@ -252,6 +278,17 @@ export default class AgriIndicatorYield extends React.PureComponent<
       // Only show blocking loader when we have nothing to display yet.
       if (this.state.value == null) {
         this.setState({ loading: true });
+      }
+
+      const shared = await this.readSharedYield();
+      if (!this._isMounted || requestId !== this._requestId) return;
+      if (shared !== undefined) {
+        this.setState({
+          value: shared != null && Number.isFinite(shared) ? shared : null,
+          loading: false,
+          error: null,
+        });
+        return;
       }
 
       const raw = await queryIndicatorOutStatNullable({
