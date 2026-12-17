@@ -2,7 +2,9 @@ import type { PieWidgetHost } from "../../pie-host";
 import { toPieSliceData, type PieEChartsOption } from "../../echarts-setup";
 import { toPlainRecord } from "../../../../../shared/agri-plain-object";
 import { FALLBACK_COLORS as pieFallbackColors } from "../../pie-colors";
-import { queryAgriRegionDistrictMappings } from "../../../../../gis/agri-table-data-source";
+import type { AgriRegionDistrictMappingRow } from "../../../../../gis/agri-table-data-source";
+import { getAgriDashboardBootstrap } from "../../../../../data/agri-bootstrap";
+import { ensureDistrictRows } from "../../../../../data/agri-table-facts";
 
 export const updatePieChart = (host: PieWidgetHost, reason: "data" | "selection" = "data") => {
   const chart = host.ensurePieChart();
@@ -274,17 +276,12 @@ export function resolveNdviDateForVhPie(host: PieWidgetHost): string {
   if (match) return `${match[1]}-${match[2]}-${match[3]}`;
   return "";
 }
-export async function resolveRegionDistrictForPie(host: PieWidgetHost): Promise<{
-    region?: number;
-    district?: number;
-  }> {
-  const viloyat = host.normalizeName(
-    host.state.viloyat || host.state.lockedViloyat || "",
-  );
-  const tuman = host.normalizeName(host.state.tuman || "");
-  if (!viloyat) return {};
-
-  const rows = await queryAgriRegionDistrictMappings();
+function pickRegionDistrict(
+  host: PieWidgetHost,
+  rows: AgriRegionDistrictMappingRow[],
+  viloyat: string,
+  tuman: string,
+): { region?: number; district?: number } {
   const vKey = host.makeViloyatKey(viloyat);
   const tKey = tuman ? host.makeViloyatKey(tuman) : "";
   let region: number | undefined;
@@ -297,16 +294,39 @@ export async function resolveRegionDistrictForPie(host: PieWidgetHost): Promise<
       row.count != null && Number.isFinite(row.count) && row.count > 0
         ? Number(row.count)
         : 1;
-    if (region == null || vote > regionVotes) {
+    if (Number.isFinite(row.region) && (region == null || vote > regionVotes)) {
       region = row.region;
       regionVotes = vote;
     }
-    if (tKey && host.makeViloyatKey(row.tuman) === tKey) {
-      if (district == null || vote > districtVotes) {
-        district = row.district;
-        districtVotes = vote;
-      }
+    const isTumanRow =
+      tKey && Number.isFinite(row.district) && host.makeViloyatKey(row.tuman) === tKey;
+    if (isTumanRow && (district == null || vote > districtVotes)) {
+      district = row.district;
+      districtVotes = vote;
     }
   }
-  return { region, district: tuman ? district : undefined };
+  return { region, district };
+}
+
+export async function resolveRegionDistrictForPie(host: PieWidgetHost): Promise<{
+    region?: number;
+    district?: number;
+  }> {
+  const viloyat = host.normalizeName(
+    host.state.viloyat || host.state.lockedViloyat || "",
+  );
+  const tuman = host.normalizeName(host.state.tuman || "");
+  if (!viloyat) return {};
+
+  let { regionDistrictRows } = await getAgriDashboardBootstrap();
+  let picked = pickRegionDistrict(host, regionDistrictRows, viloyat, tuman);
+  // The viloyat rows come with the catalog; its tumans load with its facts.
+  if (tuman && picked.district === undefined && picked.region !== undefined && host.state.yil) {
+    await ensureDistrictRows(host.state.yil, picked.region, {
+      lockedViloyat: host.state.lockedViloyat || undefined,
+    });
+    ({ regionDistrictRows } = await getAgriDashboardBootstrap());
+    picked = pickRegionDistrict(host, regionDistrictRows, viloyat, tuman);
+  }
+  return { region: picked.region, district: tuman ? picked.district : undefined };
 }

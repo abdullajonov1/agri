@@ -5,6 +5,8 @@ import { makeRegionDistrictKey as makeRegionDistrictKeyShared } from "../../../.
 import { getTuriCropLookupKey } from "../../../../shared/agri-crop-labels";
 import { stripUniqueidBraces } from "../../../../data/agri-uniqueid-sql";
 import { getAgriTableDataLayer } from "../../../../gis/agri-table-data-source";
+import { onDistrictRows } from "../../../../data/agri-geo-directory";
+import { ensureDistrictRows } from "../../../../data/agri-table-facts";
 import { formatArcgisDateToYmd } from "../../../../gis/agri-vegetation-data-source";
 import { resolveAgainstAvailableDates as resolveAgainstAvailableDatesShared } from "../../../../data/agri-graff-date";
 import { graffLog } from "../graff-log";
@@ -120,6 +122,26 @@ export const storeRegionDistrictMappingRow = (host: GraffWidgetHost, viloyatRaw:
   }
 };
 
+const districtRowsUnbinders = new WeakMap<GraffWidgetHost, () => void>();
+
+/** Tumans of a viloyat arrive with its facts: merge them as soon as they are known. */
+export const bindDistrictRows = (host: GraffWidgetHost): void => {
+  districtRowsUnbinders.get(host)?.();
+  districtRowsUnbinders.set(
+    host,
+    onDistrictRows((rows) => {
+      for (const row of rows) {
+        storeRegionDistrictMappingRow(host, row.viloyat, row.region, row.tuman, row.district, row.count);
+      }
+    }),
+  );
+};
+
+export const unbindDistrictRows = (host: GraffWidgetHost): void => {
+  districtRowsUnbinders.get(host)?.();
+  districtRowsUnbinders.delete(host);
+};
+
 /**
  * When the initial grouped scan missed a selection (new year, spelling
  * variant, etc.), look up the exact viloyat/tuman pair in Agri_table_data.
@@ -139,12 +161,23 @@ export const ensureRegionDistrictForSelection = async (host: GraffWidgetHost): P
     storedRegionCode ??
     (vilKey ? host._viloyatToRegion[vilKey] : undefined);
 
-  const districtResolved =
+  const isDistrictResolved = (): boolean =>
     !effectiveTuman ||
     (host.state.regionalDistrictCode != null &&
       Number.isFinite(host.state.regionalDistrictCode)) ||
     host.resolveDistrictNumber(effectiveViloyat, effectiveTuman, regionHint) !==
       undefined;
+  // Region known, tuman missing: the viloyat's facts (shared with the totals)
+  // carry its tumans, so no separate lookup query is needed.
+  const year = String(host.state.regionalFilters.yil || "").trim();
+  if (!isDistrictResolved() && regionHint !== undefined && Number.isFinite(regionHint) && year) {
+    try {
+      await ensureDistrictRows(year, regionHint);
+    } catch (err) {
+      graffLog("regionDistrictMap:tumans-FAILED", { viloyat, error: describeThrown(err) });
+    }
+  }
+  const districtResolved = isDistrictResolved();
   const regionResolved =
     !effectiveViloyat ||
     storedRegionCode !== undefined ||

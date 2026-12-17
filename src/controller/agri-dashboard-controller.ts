@@ -11,14 +11,17 @@
  */
 import { getAgriDashboardBootstrap } from "../data/agri-bootstrap";
 import type { MasterFilterSnapshot } from "../data/agri-filter-store";
-import { getTableFacts, resolveTableScope } from "../data/agri-table-facts";
+import {
+  getTableFacts,
+  resolveDistrictCode,
+  resolveTableScope,
+} from "../data/agri-table-facts";
 import {
   buildGraffRegionalScopeKey,
   buildTuriToCropIdMap,
   buildViloyatToRegionMap,
   queryGraffRegionalTimeseriesMerged,
   resolveGraffCropIds,
-  resolveGraffDistrictNumber,
 } from "../data/agri-graff-stats";
 import { extractGraffYearToken } from "../data/agri-graff-date";
 import { makeRegionDistrictKey } from "../filter/localization/geo-keys";
@@ -136,19 +139,14 @@ async function prefetchGraffPack(
 
   let districtNum: number | undefined;
   if (effectiveTuman) {
-    if (/^\d+$/.test(effectiveTuman)) {
-      districtNum = Number(effectiveTuman);
-    } else {
-      districtNum = resolveGraffDistrictNumber(
-        effectiveViloyat,
-        effectiveTuman,
-        bootstrap.regionDistrictRows || [],
-        viloyatToRegion,
-      );
-    }
-    if (districtNum === undefined || !Number.isFinite(districtNum)) {
-      return null;
-    }
+    const code = await resolveDistrictCode(
+      yearToken,
+      effectiveViloyat,
+      effectiveTuman,
+      { lockedViloyat: filter.lockedViloyat },
+    );
+    if (code === null) return null;
+    districtNum = code;
   }
 
   const { cropIds, unresolved } = resolveGraffCropIds(

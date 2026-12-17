@@ -8,6 +8,7 @@ import { wrapStatsWhereWithAccess } from "../controller/agri-where-builder";
 import { onAccessWhereChange } from "../shared/agri-access-config";
 import { trackResultCache } from "../shared/agri-cache-switch";
 import { escapeArcGIS } from "./agri-sql";
+import { resolveTableScope, type TableFactsFilter } from "./agri-table-facts";
 import { dedupedQueryFeatures } from "./agri-query-gateway";
 
 export interface FarmerField {
@@ -108,4 +109,19 @@ export function getFarmerFields(params: FarmerFieldsParams): Promise<FarmerField
     cache.delete(oldest);
   }
   return request;
+}
+
+/** The farmer's rows for a dashboard filter (names resolved to codes); null when they do not resolve. */
+export async function getFarmerFieldsForFilter(
+  filter: TableFactsFilter,
+  inn: string,
+): Promise<FarmerFieldRow[] | null> {
+  const scope = await resolveTableScope(filter);
+  if (!scope) return null;
+  return getFarmerFields({
+    yil: scope.year,
+    region: scope.region,
+    district: scope.district,
+    inn,
+  });
 }

@@ -12,6 +12,7 @@ import { agroV5Log } from "../gis/agri-debug-log";
 import { wrapStatsWhereWithAccess } from "../controller/agri-where-builder";
 import { makeRegionDistrictKey } from "../filter/localization/geo-keys";
 import { getAgriDashboardBootstrap } from "./agri-bootstrap";
+import { addDistrictRows } from "./agri-geo-directory";
 import { extractGraffYearToken } from "./agri-graff-date";
 import {
   buildTuriToCropIdMap,
@@ -64,20 +65,45 @@ function resolveRegion(
   return region !== undefined && Number.isFinite(region) ? region : null;
 }
 
-function resolveDistrict(
+/** Code of a tuman among the rows of its own region (names repeat between viloyats). */
+function lookupDistrict(
   viloyat: string,
   tuman: string,
+  region: number | null,
   bootstrap: Bootstrap,
-  viloyatToRegion: Record<string, number>,
 ): number | null {
-  if (NUMERIC_RE.test(tuman)) return Number(tuman);
+  const all = bootstrap.regionDistrictRows || [];
+  const rows = region === null ? all : all.filter((r) => r.region === region);
   const district = resolveGraffDistrictNumber(
     viloyat,
     tuman,
-    bootstrap.regionDistrictRows || [],
-    viloyatToRegion,
+    rows,
+    buildViloyatToRegionMap(rows),
   );
   return district !== undefined && Number.isFinite(district) ? district : null;
+}
+
+/**
+ * District code of a tuman. Tumans of a viloyat come with its facts query, so
+ * when the code is unknown the region's facts are loaded once (shared) and the
+ * lookup runs again.
+ */
+export async function resolveDistrictCode(
+  year: string,
+  viloyat: string,
+  tuman: string,
+  opts: { lockedViloyat?: string } = {},
+): Promise<number | null> {
+  if (NUMERIC_RE.test(tuman)) return Number(tuman);
+  const first = await getAgriDashboardBootstrap();
+  const region = resolveRegion(
+    viloyat,
+    buildViloyatToRegionMap(first.regionDistrictRows || []),
+  );
+  const found = lookupDistrict(viloyat, tuman, region, first);
+  if (found !== null || region === null) return found;
+  await ensureDistrictRows(year, region, opts);
+  return lookupDistrict(viloyat, tuman, region, await getAgriDashboardBootstrap());
 }
 
 export async function resolveTableScope(
@@ -96,7 +122,9 @@ export async function resolveTableScope(
   if (viloyat && region === null) return null;
 
   const district = tuman
-    ? resolveDistrict(viloyat, tuman, bootstrap, viloyatToRegion)
+    ? await resolveDistrictCode(year, viloyat, tuman, {
+        lockedViloyat: filter.lockedViloyat,
+      })
     : null;
   if (tuman && district === null) return null;
 
@@ -181,6 +209,32 @@ export async function getTableFacts(
   year: string,
   region: number | null,
   opts: { lockedViloyat?: string } = {},
+): Promise<TableFactRow[]> {
+  const rows = await loadTableFacts(year, region, opts);
+  // Tumans of this viloyat become known before anyone reads the rows.
+  if (region !== null) {
+    await addDistrictRows(region, rows).catch((e: unknown) => {
+      agroV5Log("table-facts:tumans-failed", {
+        message: e instanceof Error ? e.message : String(e),
+      });
+    });
+  }
+  return rows;
+}
+
+/** Loads the region's facts (shared with the totals) so its tumans are known. */
+export async function ensureDistrictRows(
+  year: string,
+  region: number,
+  opts: { lockedViloyat?: string } = {},
+): Promise<void> {
+  await getTableFacts(year, region, opts);
+}
+
+async function loadTableFacts(
+  year: string,
+  region: number | null,
+  opts: { lockedViloyat?: string },
 ): Promise<TableFactRow[]> {
   if (region === null) {
     const fromCatalog = await getRepublicFacts(year);

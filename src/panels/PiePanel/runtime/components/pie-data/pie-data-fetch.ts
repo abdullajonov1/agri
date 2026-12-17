@@ -7,8 +7,65 @@ import { queryAgriTuriCropMappings, getAgriTableDataLayer, expandUniqueIdsForAgr
 import { getTuriCropLookupKey } from "../../../../../shared/agri-crop-labels";
 import { buildPieCategoriesFromMergedRows, syncPieSelectionAgainstCategories, buildPieCategoriesFromPackRows } from "../../../../../data/agri-dashboard-pack-apply";
 import { getPieVhFilterUniqueIds, getPieVhFilterUniqueIdsSig } from "../../../../../gis/agri-chart-filter-order";
+import { getFarmerFieldsForFilter } from "../../../../../data/agri-farmer-fields";
 import { getTableStats } from "../../../../../data/agri-table-facts";
 import { selectCropRows } from "../../../../../data/agri-table-facts-select";
+
+type PieCategories = ReturnType<typeof buildPieCategoriesFromMergedRows>;
+
+/** Put finished categories on the pie, keeping the selected crops that still exist. */
+function showPieCategories(
+  host: PieWidgetHost,
+  key: string,
+  { categories, totalValue }: PieCategories,
+): void {
+  const { validSelectedCategories, activeSlice, singleSelection } =
+    syncPieSelectionAgainstCategories(
+      host.state.selectedCategories,
+      categories,
+      (value) => host.normalizeName(value),
+    );
+  host._hasCompletedFetch = true;
+  host._lastFetchKey = key;
+  host._pendingVhPieFetchKey = "";
+  host.setState({
+    categoryData: { categories, totalValue },
+    loading: false,
+    error: null,
+    activeSlice,
+    selectedCategories: validSelectedCategories,
+    selectedCategory: singleSelection,
+  });
+}
+
+/** Hectares per crop of one farmer from the shared rows; null = ask the server. */
+async function loadFarmerCropRows(
+  host: PieWidgetHost,
+  viloyat: string,
+  inn: string,
+): Promise<Array<{ key: string; value: number }> | null> {
+  try {
+    const fields = await getFarmerFieldsForFilter(
+      {
+        yil: host.state.yil,
+        viloyat,
+        tuman: host.state.tuman,
+        lockedViloyat: host.state.lockedViloyat,
+      },
+      inn,
+    );
+    if (!fields) return null;
+    const byCrop = new Map<string, number>();
+    for (const field of fields) {
+      if (!field.cropId) continue;
+      byCrop.set(field.cropId, (byCrop.get(field.cropId) ?? 0) + field.maydon);
+    }
+    return Array.from(byCrop, ([key, value]) => ({ key, value }));
+  } catch (error: unknown) {
+    agroV5Log("pie:farmer-rows-failed", { error: errorMessage(error) });
+    return null;
+  }
+}
 
 /**
  * VH-first Pie: crop mix from agri_vegetation_indices (same source as VH bar).
@@ -398,30 +455,27 @@ export async function _doFetchCategoryData(host: PieWidgetHost): Promise<void> {
       });
       if (!host._isMounted || fetchId !== host._fetchCounter) return;
       if (stats) {
-        const { categories, totalValue } = buildPieCategoriesFromPackRows(
-          selectCropRows(stats.rows, { district: stats.scope.district }),
+        showPieCategories(
+          host,
+          key,
+          buildPieCategoriesFromPackRows(
+            selectCropRows(stats.rows, { district: stats.scope.district }),
+          ),
         );
-        const {
-          validSelectedCategories,
-          activeSlice,
-          singleSelection,
-        } = syncPieSelectionAgainstCategories(
-          host.state.selectedCategories,
-          categories,
-          (value) => host.normalizeName(value),
-        );
-
-        host._hasCompletedFetch = true;
-        host._lastFetchKey = key;
-        host._pendingVhPieFetchKey = "";
-        host.setState({
-          categoryData: { categories, totalValue },
-          loading: false,
-          error: null,
-          activeSlice,
-          selectedCategories: validSelectedCategories,
-          selectedCategory: singleSelection,
-        });
+        return;
+      }
+    }
+    // A picked farmer: sum the rows the header search already loaded.
+    const farmerInn = String(host.state.farmerInn || "").trim();
+    if (
+      !host.state.filterPieByVh &&
+      farmerInn &&
+      categoryField.toLowerCase() === "crop_id"
+    ) {
+      const merged = await loadFarmerCropRows(host, scopeViloyat, farmerInn);
+      if (!host._isMounted || fetchId !== host._fetchCounter) return;
+      if (merged) {
+        showPieCategories(host, key, buildPieCategoriesFromMergedRows(merged));
         return;
       }
     }

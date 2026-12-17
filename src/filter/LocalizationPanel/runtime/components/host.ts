@@ -112,6 +112,8 @@ export interface LocalizationHost {
   _ndviDateFieldMap: Record<string, string>;
   _viloyatToRegion: Record<string, number>;
   _tumanToDistrict: Record<string, number>;
+  /** Vote weight stored per `_tumanToDistrict` key (created on first merge). */
+  _tumanToDistrictVotes?: Record<string, number>;
   getSelectedTurlar: () => string[];
   findLayerFieldName: (layer: AgriMapLayer | __esri.FeatureLayer, name: string) => string | null;
   getAposHelpers: () => {
@@ -272,6 +274,7 @@ export interface LocalizationHost {
   hydrateNotificationCache: () => void;
   _unbindNotificationPack: (() => void) | null;
   _unbindLandOverlay: (() => void) | null;
+  _unbindDistrictRows: (() => void) | null;
   onDashboardPackForNotifications: (pack: { phase?: string; filter?: { yil?: string } }) => void;
   initializeTheme: () => void;
   handleDocumentClick: (event: MouseEvent) => void;

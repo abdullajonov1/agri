@@ -531,11 +531,15 @@ export const handleGraffSearchRowClick = (host: LocalizationHost, record: GraffS
     } else {
       host._farmerMapUniqueIds = null;
       host._farmerFields = null;
-      host._farmerSearchApplying = false;
-      host.broadcastFilterState();
-      void host.applyMapFiltersOptimized({
-        mode: "selection",
-        reason: "ndvi",
+      // The row may jump to a tuman whose code is not known yet.
+      void host.ensureRegionDistrictForSelection().finally(() => {
+        host._farmerSearchApplying = false;
+        if (!host._isMounted) return;
+        host.broadcastFilterState();
+        void host.applyMapFiltersOptimized({
+          mode: "selection",
+          reason: "ndvi",
+        });
       });
     }
   });
@@ -590,6 +594,11 @@ export const applyFarmerSearchSelection = async (host: LocalizationHost, inn: st
 
   host._farmerSearchApplying = true;
   try {
+    // A jump from the republic view selects a tuman whose code arrives with its
+    // viloyat's rows: wait for it, or the scope falls back to tuman names.
+    await host.ensureRegionDistrictForSelection();
+    if (!host._isMounted) return;
+    if (String(host.state.selectedFarmerInn || "").trim() !== cleanInn) return;
     const { ids, fields } = await loadFarmerParcels(host, cleanInn);
     if (!host._isMounted) return;
     if (String(host.state.selectedFarmerInn || "").trim() !== cleanInn) return;

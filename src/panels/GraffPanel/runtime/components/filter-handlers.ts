@@ -161,9 +161,7 @@ export const fetchAndStoreRegionDistrictMappings = async (host: GraffWidgetHost)
     const { regionDistrictRows, turiCropRows } =
       await getAgriDashboardBootstrap();
 
-    host._viloyatToRegion = {};
-    host._tumanToDistrict = {};
-    host._tumanToDistrictVotes = {};
+    // Tumans merged since connect (viloyat facts) must survive this run.
     host._turiToCropId = {};
 
     for (const row of regionDistrictRows) {

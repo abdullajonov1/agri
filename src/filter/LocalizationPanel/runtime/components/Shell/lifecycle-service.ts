@@ -4,6 +4,7 @@ import type { GeoWidgetState } from "../../widget";
 import { isMapImageOwnedLayer } from "../../../../../gis/feature-layer-data";
 import { MAP_CONNECTION_RETRY_MS } from "../../../../../shared/map-connection-service";
 import { subscribeDashboardPack, getDashboardPack } from "../../../../../store/agri-dashboard-store";
+import { bindDistrictRows } from "../Connection/connection/connection-selection";
 import { subscribeAgriLandOverlay } from "../../../../../store/agri-land-overlay-store";
 
 export function componentDidMount(host: LocalizationHost) {
@@ -17,6 +18,8 @@ export function componentDidMount(host: LocalizationHost) {
   host._unbindLandOverlay = subscribeAgriLandOverlay(() => {
     host.repaintShownRegionYearLayers("land-overlay");
   });
+
+  bindDistrictRows(host);
 
   host.setState({ connectionStatus: "connecting" });
   host.initializeTheme();
@@ -91,6 +94,8 @@ export function componentWillUnmount(host: LocalizationHost) {
   host._unbindNotificationPack = null;
   host._unbindLandOverlay?.();
   host._unbindLandOverlay = null;
+  host._unbindDistrictRows?.();
+  host._unbindDistrictRows = null;
   if (host._notificationPaintFrame) {
     cancelAnimationFrame(host._notificationPaintFrame);
     host._notificationPaintFrame = 0;

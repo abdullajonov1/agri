@@ -1,6 +1,7 @@
 import type { GraffWidgetHost } from "../graff-host";
 import { describeThrown, eventDetail, setDataSourceDefinitionExpression } from "../graff-guards";
 import { graffLog } from "../graff-log";
+import { bindDistrictRows, unbindDistrictRows } from "./geo-helpers";
 import * as projection from "esri/geometry/projection";
 import { warmPolygonApiConnection } from "../../../../gis/agri-polygon-api-source";
 import { getAgriVegetationIndicesLayer } from "../../../../gis/agri-vegetation-data-source";
@@ -14,6 +15,7 @@ import type { AgriLanguage } from "../../../../shared/agri-language";
 
 export function componentDidMount(host: GraffWidgetHost) {
   host._isMounted = true;
+  bindDistrictRows(host);
   host.setState({ connectionStatus: "connecting" });
   host.initializeTheme();
   host.refreshFiltersFromConfig();
@@ -245,6 +247,7 @@ export function componentDidUpdate(host: GraffWidgetHost, prevProps: GraffWidget
 
 export function componentWillUnmount(host: GraffWidgetHost) {
   host._isMounted = false;
+  unbindDistrictRows(host);
   host._viewReadyWatchHandle?.remove();
   host._viewReadyWatchHandle = null;
 

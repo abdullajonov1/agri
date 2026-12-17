@@ -1,63 +1,76 @@
 import type { LocalizationHost } from "../../host";
 import { getAgriDashboardBootstrap } from "../../../../../../data/agri-bootstrap";
+import { onDistrictRows } from "../../../../../../data/agri-geo-directory";
+import { ensureDistrictRows } from "../../../../../../data/agri-table-facts";
+import type { AgriRegionDistrictMappingRow } from "../../../../../../gis/agri-table-data-source";
 import { storeScopedRegionDistrictMapping, hasDistrictMappingForSelection, resolveDistrictNumberFromMaps } from "../../../../../localization/resolve-geo-codes";
 import { getTuriCropLookupKey } from "../../../../../../shared/agri-crop-labels";
 import { agriLog } from "../../localization-log";
 import { errorMessage } from "../../../../../../shared/agri-plain-object";
+
+/** Merges mapping rows into the host maps (never resets them). */
+const mergeRegionDistrictRows = (
+  host: LocalizationHost,
+  rows: AgriRegionDistrictMappingRow[],
+): void => {
+  const helpers = host.getGeoCodeHelpers();
+  host._tumanToDistrictVotes ??= {};
+  for (const row of rows) {
+    storeScopedRegionDistrictMapping(
+      row.viloyat,
+      row.region,
+      row.tuman,
+      row.district,
+      host._viloyatToRegion,
+      host._tumanToDistrict,
+      helpers,
+      {
+        count: row.count,
+        tumanToDistrictVotes: host._tumanToDistrictVotes,
+      },
+    );
+    const code = String(row.region);
+    const name = String(row.viloyat || "").trim();
+    if (
+      name &&
+      Number.isFinite(row.region) &&
+      (!host._regionToViloyat[code] || name.length > host._regionToViloyat[code].length)
+    ) {
+      host._regionToViloyat[code] = name;
+    }
+  }
+};
+
+/** Tumans of a viloyat arrive with its facts: merge them as soon as they are known. */
+export const bindDistrictRows = (host: LocalizationHost): void => {
+  host._unbindDistrictRows?.();
+  host._unbindDistrictRows = onDistrictRows((rows) => {
+    mergeRegionDistrictRows(host, rows);
+  });
+};
 
 /**
  * Stores viloyat→region / tuman→district / turi→crop_id from Agri_table_data
  * via grouped DISTINCT queries (not a 50k-row attribute dump).
  */
 export const fetchAndStoreRegionDistrictMappings = async (host: LocalizationHost): Promise<void> => {
-  const viloyatToRegion: Record<string, number> = {};
-  const regionToViloyat: Record<string, string> = {};
-  const tumanToDistrict: Record<string, number> = {};
-  const tumanToDistrictVotes: Record<string, number> = {};
   const turiToCropId: Record<string, string> = {};
-  const helpers = host.getGeoCodeHelpers();
 
   try {
     const { regionDistrictRows, turiCropRows } =
       await getAgriDashboardBootstrap();
 
-    for (const row of regionDistrictRows) {
-      storeScopedRegionDistrictMapping(
-        row.viloyat,
-        row.region,
-        row.tuman,
-        row.district,
-        viloyatToRegion,
-        tumanToDistrict,
-        helpers,
-        {
-          count: row.count,
-          tumanToDistrictVotes,
-        },
-      );
-      const code = String(row.region);
-      const name = String(row.viloyat || "").trim();
-      if (
-        name &&
-        Number.isFinite(row.region) &&
-        (!regionToViloyat[code] || name.length > regionToViloyat[code].length)
-      ) {
-        regionToViloyat[code] = name;
-      }
-    }
+    mergeRegionDistrictRows(host, regionDistrictRows);
 
     for (const row of turiCropRows) {
       const key = getTuriCropLookupKey(row.turi);
       if (key && row.cropId) turiToCropId[key] = row.cropId;
     }
 
-    host._viloyatToRegion = viloyatToRegion;
-    host._regionToViloyat = regionToViloyat;
-    host._tumanToDistrict = tumanToDistrict;
     host._turiToCropId = turiToCropId;
     agriLog("regionDistrictMap:stored", {
-      viloyatKeys: Object.keys(viloyatToRegion).length,
-      districtKeys: Object.keys(tumanToDistrict).length,
+      viloyatKeys: Object.keys(host._viloyatToRegion).length,
+      districtKeys: Object.keys(host._tumanToDistrict).length,
       note: "district keys are viloyat/region-scoped",
     });
   } catch (e) {
@@ -66,6 +79,36 @@ export const fetchAndStoreRegionDistrictMappings = async (host: LocalizationHost
     });
   }
 };
+/**
+ * Region known, tuman missing: the viloyat's facts (shared with the totals)
+ * carry its tumans. Returns true when the tuman is still unknown afterwards.
+ */
+const loadTumansOfSelectedViloyat = async (
+  host: LocalizationHost,
+  vKey: string,
+  vRaw: string,
+  tRaw: string,
+): Promise<boolean> => {
+  const region = host._viloyatToRegion[vKey];
+  const year = String(host.state.yil || "").trim();
+  if (!year || !Number.isFinite(region)) return true;
+  try {
+    await ensureDistrictRows(year, region, {
+      lockedViloyat: host.state.lockedViloyat || undefined,
+    });
+  } catch (e) {
+    agriLog("ensureRegionDistrictForSelection:tumans-failed", { error: errorMessage(e) });
+    return true;
+  }
+  return !hasDistrictMappingForSelection(
+    vRaw,
+    tRaw,
+    host._tumanToDistrict,
+    host._viloyatToRegion,
+    host.getGeoCodeHelpers(),
+  );
+};
+
 /**
  * Ensure we have region/district codes for the currently selected viloyat/tuman by
  * querying the polygon layer first. This runs when the user changes viloyat/tuman so
@@ -100,6 +143,7 @@ export const ensureRegionDistrictForSelection = async (host: LocalizationHost): 
       helpers,
     );
   if (!needsViloyat && !needsTuman) return;
+  if (!needsViloyat && !(await loadTumansOfSelectedViloyat(host, vKey, vRaw, tRaw))) return;
 
   const vilClause = needsViloyat ? host.eqAposSmart("viloyat", vRaw) : "";
   // Prefer AND when both are known so we don't pull every district in the viloyat.

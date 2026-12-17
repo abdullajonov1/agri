@@ -93,6 +93,7 @@ export abstract class LocalizationWidgetFields extends React.PureComponent<
   _notificationLoadToken = 0;
   _unbindNotificationPack: (() => void) | null = null;
   _unbindLandOverlay: (() => void) | null = null;
+  _unbindDistrictRows: (() => void) | null = null;
   _notificationPaintFrame = 0;
   /** Widgets have reached a year-scoped pack; notification queries may start. */
   _notificationWidgetsReady = false;
@@ -199,6 +200,7 @@ export abstract class LocalizationWidgetFields extends React.PureComponent<
   _regionToViloyat: Record<string, string> = {};
   /** Tuman name → district number (from layer attribute `district`). Used to filter by code instead of name. */
   _tumanToDistrict: Record<string, number> = {};
+  _tumanToDistrictVotes: Record<string, number> = {};
   /**
    * Crop type name (turi) → crop_id. agri_vegetation_indices (the source
    * behind the VH "Vegetatsiya Holati" bar, computed in computeVhBarData())
