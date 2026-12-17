@@ -5,13 +5,13 @@
  * RESULTS in memory are dropped at the start of every user action, so each
  * click asks the server again. Inside ONE action the panels still share one
  * request (in-flight maps are never cleared here).
- * Cache ON: today's behaviour.
+ * Cache ON: normal behaviour.
  *
  * No imports from data/ or gis/ so this module can sit under both.
  */
 
-/** Testing mode, set to true when the user activates the cache; must be true before a release. */
-const CACHE_ON_BY_DEFAULT = false;
+/** Cache for everyone. false is only for testing and must never be released. */
+const CACHE_ON_BY_DEFAULT = true;
 
 const STORAGE_KEY = "agri_cache";
 const URL_PARAM = "agriCache";

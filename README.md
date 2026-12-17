@@ -39,7 +39,7 @@ Large modules are split into folders; the original file path is kept as a barrel
 One switch for every cache (`src/shared/agri-cache-switch.ts`). Cache OFF means: nothing is read from or saved to browser storage, and saved results in memory are dropped at the start of every user action (pointerdown, Enter or Space), so each click asks the server again; inside one action the panels still share one request. Cache ON is the normal behaviour.
 
 - URL parameter `?agriCache=on` or `?agriCache=off` sets and saves the choice (localStorage key `agri_cache`).
-- The default is `CACHE_ON_BY_DEFAULT` in `agri-cache-switch.ts` (currently `false`, testing mode). It must be set to `true` before a release. Tests run with the cache on (`NODE_ENV=test`).
+- The default is `CACHE_ON_BY_DEFAULT` in `agri-cache-switch.ts` (currently `true`). `false` is only for testing and must never be released. Tests run with the cache on (`NODE_ENV=test`).
 - Reference lists loaded once per page (bootstrap, table catalog, layer objects) are not cleared per action.
 
 ## Checks

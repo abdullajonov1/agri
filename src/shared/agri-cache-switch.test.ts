@@ -24,8 +24,8 @@ describe("agri cache switch", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("is off by default outside tests", () => {
-    expect(load().isAgriCacheOn()).toBe(false);
+  it("is on by default outside tests", () => {
+    expect(load().isAgriCacheOn()).toBe(true);
   });
 
   it("is on by default in the test environment", () => {
