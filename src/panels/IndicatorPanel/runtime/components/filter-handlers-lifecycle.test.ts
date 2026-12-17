@@ -255,7 +255,8 @@ describe("handleMasterFilterChanged", () => {
     handleMasterFilterChanged(h, ev({ filters: { vh: "Alo" }, vhUniqueids: ["a", " a ", "", "b"] }));
     expect(h.state.selectedVegetationStatus).toBe("Alo");
     expect(h.state.vhUniqueids).toEqual(["a", "b"]);
-    expect(h.prepareVhJoinIds).toHaveBeenCalledWith(["a", "b"]);
+    // The id format is only looked up when a query really needs the id list.
+    expect(h.prepareVhJoinIds).not.toHaveBeenCalled();
   });
 
   it("VH without an id array yields null uniqueids; clearing VH resets them", () => {
@@ -280,7 +281,7 @@ describe("handleMasterFilterChanged", () => {
     handleMasterFilterChanged(h, ev({ filters: { barCategoryField: "status", barCategoryValue: "x" } }));
     expect(h.state.barCategoryField).toBe("status");
     expect(h.state.barCategoryValue).toBe("x");
-    expect(h.prepareVhJoinIds).toHaveBeenCalledWith(null);
+    expect(h.prepareVhJoinIds).not.toHaveBeenCalled();
     expect(h.refreshData).not.toHaveBeenCalled();
   });
 
@@ -291,12 +292,17 @@ describe("handleMasterFilterChanged", () => {
     expect(h.prepareVhJoinIds).not.toHaveBeenCalled();
   });
 
-  it("does not refresh if unmounted while joining VH ids", async () => {
+  it("ignores filter changes after unmount", () => {
+    const h = make();
+    h._isMounted = false;
+    handleMasterFilterChanged(h, ev({ filters: { yil: "2030" } }));
+    expect(h.refreshData).not.toHaveBeenCalled();
+  });
+
+  it("refreshes once per filter change without an id-format query", () => {
     const h = make();
     handleMasterFilterChanged(h, ev({ filters: { yil: "2030" } }));
-    h._isMounted = false;
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(h.refreshData).not.toHaveBeenCalled();
+    expect(h.refreshData).toHaveBeenCalledTimes(1);
+    expect(h.prepareVhJoinIds).not.toHaveBeenCalled();
   });
 });

@@ -56,6 +56,7 @@ const setup = (
       isRepublicLayer: () => false,
       getFeatureLayerForViloyat: () => undefined,
       fetchGroupedStats: jest.fn(async (): Promise<void> => undefined),
+      prepareVhJoinIds: jest.fn(async (): Promise<void> => undefined),
       ...overrides,
     },
   );
@@ -385,6 +386,45 @@ describe("fetchData sum", () => {
     await fetchData(host);
     expect(mockShared).toHaveBeenCalled();
     expect(host.state.vegetationArea).toBe(10);
+  });
+
+  it("does not probe the id format when the total comes from a shared source", async () => {
+    mockShared.mockResolvedValue(19750);
+    const prepare = jest.fn(async (): Promise<void> => undefined);
+    const { host } = setup({ selectedVegetationStatus: "Alo", vhUniqueids: ["a"] }, sumCfg, { prepareVhJoinIds: prepare, _canonicalFeatureLayer: asLayer(makeLayer(null)) });
+    await fetchData(host);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("probes the id format before the IN-list query when no shared value exists", async () => {
+    mockOutStat.mockResolvedValue(10);
+    const order: string[] = [];
+    const prepare = jest.fn(async (): Promise<void> => { order.push("prepare"); });
+    mockOutStat.mockImplementation(async () => { order.push("query"); return 10; });
+    const { host } = setup({ selectedVegetationStatus: "Alo", vhUniqueids: ["a"] }, sumCfg, { prepareVhJoinIds: prepare, _canonicalFeatureLayer: asLayer(makeLayer(null)) });
+    await fetchData(host);
+    expect(prepare).toHaveBeenCalledWith(["a"]);
+    expect(order).toEqual(["prepare", "query"]);
+  });
+
+  it("skips the id probe when VH is inactive or has no ids", async () => {
+    mockOutStat.mockResolvedValue(10);
+    const prepare = jest.fn(async (): Promise<void> => undefined);
+    const { host } = setup({}, sumCfg, { prepareVhJoinIds: prepare, _canonicalFeatureLayer: asLayer(makeLayer(null)) });
+    await fetchData(host);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("drops the query when superseded while probing ids", async () => {
+    let release: () => void = () => undefined;
+    const prepare = jest.fn(() => new Promise<void>((r) => { release = r; }));
+    const { host } = setup({ selectedVegetationStatus: "Alo", vhUniqueids: ["a"] }, sumCfg, { prepareVhJoinIds: prepare, _canonicalFeatureLayer: asLayer(makeLayer(null)) });
+    const first = fetchData(host);
+    await flushMicrotasks();
+    host._requestId += 1;
+    release();
+    await first;
+    expect(mockOutStat).not.toHaveBeenCalled();
   });
 
   it("ignores a stale shared value when a newer request started", async () => {
