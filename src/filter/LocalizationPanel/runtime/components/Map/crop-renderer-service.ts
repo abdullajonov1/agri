@@ -58,10 +58,29 @@ export const queryDistinctCropValues = async (
   where: string,
 ): Promise<string[]> => {
   const cacheKey = host.cropDistinctCacheKey(layer, field, where);
-  if (host._cropDistinctValueCache.has(cacheKey)) {
-    return host._cropDistinctValueCache.get(cacheKey) || [];
-  }
+  const cached = host._cropDistinctValueCache.get(cacheKey);
+  if (cached) return cached;
+  const pending = inflightDistinct.get(cacheKey);
+  if (pending) return pending;
 
+  const request = fetchDistinctCropValues(layer, field, where)
+    .then((values) => {
+      // Empty/failed results are not cached so the next call retries.
+      if (values.length) host._cropDistinctValueCache.set(cacheKey, values);
+      return values;
+    })
+    .finally(() => inflightDistinct.delete(cacheKey));
+  inflightDistinct.set(cacheKey, request);
+  return request;
+};
+
+const inflightDistinct = new Map<string, Promise<string[]>>();
+
+const fetchDistinctCropValues = async (
+  layer: AgriMapLayer,
+  field: string,
+  where: string,
+): Promise<string[]> => {
   // createQuery/queryFeatures on the live MapImage sublayer rehydrates it
   // and can clear its runtime definitionExpression (district filter) —
   // the exact drift seen as definitionExpressionBefore:"" in the click
@@ -106,9 +125,21 @@ export const queryDistinctCropValues = async (
     }
   }
 
-  distinctValues = Array.from(new Set(distinctValues));
-  host._cropDistinctValueCache.set(cacheKey, distinctValues);
-  return distinctValues;
+  return Array.from(new Set(distinctValues));
+};
+
+const hasSameUniqueValues = (
+  current: AgriMapLayer["renderer"],
+  field: string,
+  infos: Array<{ value?: unknown }>,
+): boolean => {
+  const cur = current as { type?: string; field?: string; uniqueValueInfos?: Array<{ value?: unknown }> } | null | undefined;
+  if (cur?.type !== "unique-value" || cur.field !== field) return false;
+  const existing = cur.uniqueValueInfos || [];
+  return (
+    existing.length === infos.length &&
+    existing.every((info, i) => info.value === infos[i].value)
+  );
 };
 
 export const refreshCropLayer = (host: LocalizationHost, layer: AgriMapLayer): void => {
@@ -238,7 +269,9 @@ export const applyCropRenderer = async (host: LocalizationHost, requestId: numbe
         continue;
       }
 
-      const where = layer.definitionExpression || "1=1";
+      // Full list once per layer: the layer's definitionExpression already
+      // limits which features are drawn, extra colour classes are harmless.
+      const where = "1=1";
       const distinctValues = await host.queryDistinctCropValues(
         layer,
         field,
@@ -259,12 +292,14 @@ export const applyCropRenderer = async (host: LocalizationHost, requestId: numbe
         continue;
       }
 
-      layer.renderer = {
-        type: "unique-value",
-        field,
-        defaultSymbol: createCropFillSymbol("#78909C"),
-        uniqueValueInfos,
-      };
+      if (!hasSameUniqueValues(layer.renderer, field, uniqueValueInfos)) {
+        layer.renderer = {
+          type: "unique-value",
+          field,
+          defaultSymbol: createCropFillSymbol("#78909C"),
+          uniqueValueInfos,
+        };
+      }
       host._cropRenderedLayers.add(layer);
 
       agriLog("cropRenderer:applied", {
