@@ -43,6 +43,25 @@ jest.mock("../../../data/agri-indicator-stats", () => ({
   queryIndicatorOutStat: (o: unknown): Promise<number> => mockQuery(o) as Promise<number>,
 }));
 
+const mockScope = jest.fn();
+const mockFacts = jest.fn();
+jest.mock("../../../data/agri-land-facts", () => ({
+  getLandScope: (f: unknown): Promise<unknown> => mockScope(f) as Promise<unknown>,
+  getLandFacts: (k: string, y: string): Promise<unknown> => mockFacts(k, y) as Promise<unknown>,
+  selectLandSum: (
+    rows: Array<{ region: number; district: number; turi: string; ha: number }>,
+    o: { region?: number | null; district?: number | null; turlar?: string[] },
+  ): number | null => {
+    const hit = rows.filter(
+      (r) =>
+        (o.region == null || r.region === o.region) &&
+        (o.district == null || r.district === o.district) &&
+        (!o.turlar?.length || o.turlar.includes(r.turi)),
+    );
+    return hit.length ? hit.reduce((s, r) => s + r.ha, 0) : null;
+  },
+}));
+
 import { act, render, screen } from "@testing-library/react";
 import { React, type AllWidgetProps } from "jimu-core";
 import AgriIndicatorReserveLand from "./widget";
@@ -103,6 +122,70 @@ describe("AgriIndicatorReserveLand", () => {
     mockGetLayer.mockReset().mockResolvedValue({ layer });
     mockQuery.mockReset().mockResolvedValue(77);
     mockLookup.mockReset().mockResolvedValue(null);
+    mockScope.mockReset().mockResolvedValue(null);
+    mockFacts.mockReset().mockResolvedValue(null);
+  });
+
+  describe("land facts", () => {
+    const ROWS = [
+      { region: 3, district: 1, turi: "Bugdoy", ha: 100 },
+      { region: 3, district: 2, turi: "Paxta", ha: 50 },
+      { region: 1, district: 1, turi: "Bugdoy", ha: 7 },
+    ];
+    const scope = (region: number | null, district: number | null = null) => ({
+      year: "2024",
+      region,
+      district,
+      turlar: [],
+    });
+
+    it("reads the sum from facts and sends no layer or crop-map query", async () => {
+      mockScope.mockResolvedValue(scope(3));
+      mockFacts.mockResolvedValue(ROWS);
+      await mount();
+      await send({ filters: { yil: "2024", viloyat: "Qoraqalpog'iston" } });
+      expect(mockFacts).toHaveBeenCalledWith("reserve", "2024");
+      expect(mockQuery).not.toHaveBeenCalled();
+      expect(layer.queryFeatures).not.toHaveBeenCalled();
+      expect(screen.getByTestId("count").textContent).toBe("150");
+    });
+
+    it("gets a value for the other spelling and a district", async () => {
+      mockScope.mockResolvedValue(scope(3, 2));
+      mockFacts.mockResolvedValue(ROWS);
+      await mount();
+      await send({ filters: { yil: "2024", viloyat: "Qoraqalpogiston", tuman: "2" } });
+      expect(mockQuery).not.toHaveBeenCalled();
+      expect(screen.getByTestId("count").textContent).toBe("50");
+    });
+
+    it("applies the crop filter from facts without a crop-id query", async () => {
+      mockScope.mockResolvedValue(scope(3));
+      mockFacts.mockResolvedValue(ROWS);
+      await mount();
+      await send({ filters: { yil: "2024", turlar: ["Bugdoy"] } });
+      expect(layer.queryFeatures).not.toHaveBeenCalled();
+      expect(mockQuery).not.toHaveBeenCalled();
+      expect(screen.getByTestId("count").textContent).toBe("100");
+    });
+
+    it("shows 0 when no fact row matches", async () => {
+      mockScope.mockResolvedValue(scope(9));
+      mockFacts.mockResolvedValue(ROWS);
+      await mount();
+      await send({ filters: { yil: "2024" } });
+      expect(screen.getByTestId("count").textContent).toBe("0");
+    });
+
+    it("falls back to the layer query when facts are null or fail", async () => {
+      mockScope.mockResolvedValue(scope(3));
+      await mount();
+      await send({ filters: { yil: "2024" } });
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      mockFacts.mockRejectedValue(new Error("down"));
+      await send({ filters: { yil: "2025" } });
+      expect(mockQuery).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("sends no land query when the selected field is in the main table", async () => {
