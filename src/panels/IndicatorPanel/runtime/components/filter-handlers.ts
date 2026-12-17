@@ -227,7 +227,6 @@ export const handleMasterFilterChanged = (host: IndicatorWidgetHost, event: Even
       JSON.stringify(nextVhUniqueids) !==
         JSON.stringify(host.state.vhUniqueids)
     ) {
-      void host.prepareVhJoinIds(nextVhUniqueids);
       host.setState({
         selectedVegetationStatus: nextVh,
         vhUniqueids: nextVhUniqueids,
@@ -276,13 +275,9 @@ export const handleMasterFilterChanged = (host: IndicatorWidgetHost, event: Even
       isHandlingExternalEvent: true,
     },
     () => {
-      // Adapt VH uniqueids to Agri_table_data's id style before querying —
-      // vegetation ids are lower-case unbraced GUIDs and PostgreSQL string
-      // equality is case-sensitive, so a raw IN (...) join can miss rows.
-      void host.prepareVhJoinIds(nextVhUniqueids).finally(() => {
-        if (!host._isMounted) return;
-        host.refreshData();
-      });
+      // The id-format probe for the IN list runs lazily in fetchData, only
+      // when no shared value covers the total.
+      if (host._isMounted) host.refreshData();
       setTimeout(() => {
         if (host._isMounted)
           { host.setState({ isHandlingExternalEvent: false }); }

@@ -152,6 +152,19 @@ const applySharedValue = async (host: IndicatorWidgetHost): Promise<boolean> => 
   return true;
 };
 
+/**
+ * Detect the id format for the IN list. Runs only on the path that really
+ * builds an IN-list query (no shared value, VH active, ids present).
+ * Resolves false when the request went stale while probing.
+ */
+const probeVhJoinIds = async (host: IndicatorWidgetHost, requestId: number): Promise<boolean> => {
+  const ids = host.state.vhUniqueids;
+  if (Array.isArray(ids) && ids.length) {
+    await host.prepareVhJoinIds(ids);
+  }
+  return host._isMounted && requestId === host._requestId;
+};
+
 export const fetchData = async (host: IndicatorWidgetHost, _forceRefresh?: boolean) => {
   if (host.props.config?.useApiDataSource) return host.fetchApiData();
 
@@ -182,9 +195,10 @@ export const fetchData = async (host: IndicatorWidgetHost, _forceRefresh?: boole
   }
 
   if (host.props.config?.groupByField) {
-    invalidateInFlight(host);
+    const groupedRequestId = invalidateInFlight(host);
     if (vhActive) {
       agriVhIndicatorLog("3-grouped-stats-yoli", { widgetId: host.props?.id });
+      if (!(await probeVhJoinIds(host, groupedRequestId))) return;
     }
     return host.fetchGroupedStats();
   }
@@ -211,6 +225,8 @@ export const fetchData = async (host: IndicatorWidgetHost, _forceRefresh?: boole
       loading: host.state.vegetationArea == null,
       error: null,
     });
+
+    if (vhActive && !(await probeVhJoinIds(host, requestId))) return;
 
     const fl = host._canonicalFeatureLayer || host.state.featureLayer;
     if (!fl) {
