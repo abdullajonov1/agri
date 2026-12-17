@@ -20,12 +20,26 @@ jest.mock("../gis/agri-table-data-source", () => ({
     }),
   ),
 }));
+const geoRows: Array<Record<string, unknown>> = [];
+const addDistrictRowsMock = jest.fn(
+  (region: number, facts: Array<{ district: number | null; tuman: string }>): Promise<void> => {
+    for (const f of facts) {
+      geoRows.push({ viloyat: "Toshkent", region, tuman: f.tuman, district: f.district, count: 1 });
+    }
+    return Promise.resolve();
+  },
+);
+jest.mock("./agri-geo-directory", () => ({
+  addDistrictRows: (region: number, facts: Array<{ district: number | null; tuman: string }>) =>
+    addDistrictRowsMock(region, facts),
+}));
 jest.mock("./agri-bootstrap", () => ({
   getAgriDashboardBootstrap: jest.fn(() =>
     Promise.resolve({
       regionDistrictRows: [
-        { viloyat: "Toshkent", region: 1727, tuman: "Bekobod", district: 5, count: 1 },
-        { viloyat: "Sirdaryo", region: 1724, tuman: "Guliston", district: 3, count: 1 },
+        { viloyat: "Toshkent", region: 1727, tuman: "", district: Number.NaN, count: 1 },
+        { viloyat: "Sirdaryo", region: 1724, tuman: "", district: Number.NaN, count: 1 },
+        ...geoRows,
       ],
       turiCropRows: [{ turi: "Paxta", cropId: "3" }],
     }),
@@ -34,7 +48,12 @@ jest.mock("./agri-bootstrap", () => ({
 
 import { clearAgriStatsStoreCache } from "./agri-stats-store";
 import { resetStatsQueryScheduler } from "./agri-query-scheduler";
-import { getTableFacts, getTableStats, resolveTableScope } from "./agri-table-facts";
+import {
+  ensureDistrictRows,
+  getTableFacts,
+  getTableStats,
+  resolveTableScope,
+} from "./agri-table-facts";
 
 const ROWS = [
   { district: 5, tuman: "Bekobod", crop_id: "3", ha: 10, yld_sum: 100, yld_cnt: 4, n: 4 },
@@ -47,6 +66,8 @@ function setResult(rows: Array<Record<string, unknown>>): void {
 }
 
 beforeEach(() => {
+  geoRows.length = 0;
+  addDistrictRowsMock.mockClear();
   queryMock.mockReset();
   accessWhere = "1=1";
   republic = null;
@@ -179,5 +200,54 @@ describe("getTableFacts", () => {
     expect(await getTableFacts("2026", 1727)).toEqual([
       { region: 1727, viloyat: "", district: 5, tuman: "Bekobod", cropId: "3", ha: 2, yieldSum: 4, yieldCount: 2, count: 2 },
     ]);
+  });
+});
+
+describe("district directory feed", () => {
+  test("getTableFacts adds the region's tumans before returning, also from cache", async () => {
+    await getTableFacts("2025", 1727);
+    await getTableFacts("2025", 1727);
+    expect(queryMock).toHaveBeenCalledTimes(1);
+    expect(addDistrictRowsMock).toHaveBeenCalledTimes(2);
+    expect(addDistrictRowsMock.mock.calls[0][0]).toBe(1727);
+    expect(addDistrictRowsMock.mock.calls[0][1]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ tuman: "Bekobod", district: 5 })]),
+    );
+  });
+
+  test("national facts do not feed the directory", async () => {
+    await getTableFacts("2025", null);
+    expect(addDistrictRowsMock).not.toHaveBeenCalled();
+  });
+
+  test("ensureDistrictRows loads the region once, shared with the totals", async () => {
+    await ensureDistrictRows("2025", 1727);
+    await getTableFacts("2025", 1727);
+    expect(queryMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a tuman opened directly costs one region query shared with its totals", async () => {
+    const scope = await resolveTableScope({ yil: "2025", viloyat: "Toshkent", tuman: "Zangiota" });
+    expect(scope).toEqual(expect.objectContaining({ region: 1727, district: 6 }));
+    const stats = await getTableStats({ yil: "2025", viloyat: "Toshkent", tuman: "Zangiota" });
+    expect(stats).not.toBeNull();
+    expect(queryMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a tuman name shared with another loaded viloyat resolves inside its own viloyat", async () => {
+    geoRows.push({ viloyat: "Sirdaryo", region: 1724, tuman: "Zangiota", district: 99, count: 1 });
+    const scope = await resolveTableScope({ yil: "2026", viloyat: "Toshkent", tuman: "Zangiota" });
+    expect(scope?.district).toBe(6);
+  });
+
+  test("a failing tuman directory does not fail the totals", async () => {
+    addDistrictRowsMock.mockRejectedValueOnce(new Error("catalog down"));
+    await expect(getTableFacts("2026", 1727)).resolves.toHaveLength(3);
+  });
+
+  test("an unknown tuman still resolves to null after the region was loaded", async () => {
+    const scope = await resolveTableScope({ yil: "2025", viloyat: "Toshkent", tuman: "Nowhere" });
+    expect(scope).toBeNull();
+    expect(queryMock).toHaveBeenCalledTimes(1);
   });
 });

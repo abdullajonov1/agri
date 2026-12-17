@@ -2,9 +2,13 @@ jest.mock("../../echarts-setup", () => ({
   toPieSliceData: (data: unknown): { name?: string } =>
     data && typeof data === "object" && "name" in data ? { name: String((data as { name: unknown }).name) } : {},
 }));
-const mockMappings = jest.fn();
-jest.mock("../../../../../gis/agri-table-data-source", () => ({
-  queryAgriRegionDistrictMappings: (): unknown => mockMappings(),
+const mockBootstrap = jest.fn();
+jest.mock("../../../../../data/agri-bootstrap", () => ({
+  getAgriDashboardBootstrap: (): unknown => mockBootstrap(),
+}));
+const mockEnsure = jest.fn();
+jest.mock("../../../../../data/agri-table-facts", () => ({
+  ensureDistrictRows: (...args: unknown[]): unknown => mockEnsure(...args),
 }));
 
 import type { PieWidgetHost } from "../../pie-host";
@@ -183,20 +187,41 @@ test("resolveNdviDateForVhPie prefers explicit then field name", () => {
 });
 
 describe("resolveRegionDistrictForPie", () => {
+  beforeEach(() => {
+    mockBootstrap.mockReset();
+    mockEnsure.mockReset();
+  });
+
   test("empty without viloyat", async () => {
     await expect(resolveRegionDistrictForPie(makeHost().host)).resolves.toEqual({});
   });
 
-  test("picks highest-vote region and district", async () => {
-    mockMappings.mockResolvedValue([
-      { viloyat: "Sirdaryo", region: 1, tuman: "A", district: 11, count: 2 },
-      { viloyat: "Sirdaryo", region: 2, tuman: "A", district: 12, count: 5 },
-      { viloyat: "Sirdaryo", region: 3, tuman: "B", district: 13, count: null },
-      { viloyat: "Xorazm", region: 9, tuman: "A", district: 99, count: 100 },
-    ]);
+  test("picks highest-vote region and district from the bootstrap rows", async () => {
+    mockBootstrap.mockResolvedValue({
+      regionDistrictRows: [
+        { viloyat: "Sirdaryo", region: 1, tuman: "A", district: 11, count: 2 },
+        { viloyat: "Sirdaryo", region: 2, tuman: "A", district: 12, count: 5 },
+        { viloyat: "Sirdaryo", region: 3, tuman: "B", district: 13, count: null },
+        { viloyat: "Xorazm", region: 9, tuman: "A", district: 99, count: 100 },
+      ],
+    });
     const { host } = makeHost({ viloyat: "Sirdaryo", tuman: "A" } as unknown as StatePatch);
     await expect(resolveRegionDistrictForPie(host)).resolves.toEqual({ region: 2, district: 12 });
     const noTuman = makeHost({ lockedViloyat: "Sirdaryo" } as unknown as StatePatch).host;
     await expect(resolveRegionDistrictForPie(noTuman)).resolves.toEqual({ region: 2, district: undefined });
+    expect(mockEnsure).not.toHaveBeenCalled();
+  });
+
+  test("loads the viloyat's tumans once when only the viloyat row is known", async () => {
+    const viloyatOnly = { viloyat: "Sirdaryo", region: 1724, tuman: "", district: Number.NaN, count: 9 };
+    mockBootstrap
+      .mockResolvedValueOnce({ regionDistrictRows: [viloyatOnly] })
+      .mockResolvedValueOnce({
+        regionDistrictRows: [viloyatOnly, { viloyat: "Sirdaryo", region: 1724, tuman: "A", district: 1724401, count: 3 }],
+      });
+    const { host } = makeHost({ viloyat: "Sirdaryo", tuman: "A", yil: "2025" } as unknown as StatePatch);
+    await expect(resolveRegionDistrictForPie(host)).resolves.toEqual({ region: 1724, district: 1724401 });
+    expect(mockEnsure).toHaveBeenCalledTimes(1);
+    expect(mockEnsure).toHaveBeenCalledWith("2025", 1724, { lockedViloyat: undefined });
   });
 });

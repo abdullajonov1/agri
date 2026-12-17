@@ -6,6 +6,8 @@ jest.mock("../../../../../store/agri-dashboard-store", () => ({
   subscribeDashboardPack: jest.fn(),
   getDashboardPack: jest.fn(() => ({ phase: "ready" })),
 }));
+const mockBindRows = jest.fn();
+jest.mock("../Connection/connection/connection-selection", () => ({ bindDistrictRows: (h: unknown): void => mockBindRows(h) }));
 jest.mock("../localization-log", () => ({ agriLog: jest.fn(), debugCatch: jest.fn() }));
 
 import { getDashboardPack, subscribeDashboardPack } from "../../../../../store/agri-dashboard-store";
@@ -44,6 +46,17 @@ beforeEach(() => {
 describe("componentDidMount", () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
+
+  it("subscribes to district rows on mount and unsubscribes on unmount", () => {
+    const unbindRows = jest.fn();
+    const h = mk({ _isMounted: false });
+    mockBindRows.mockImplementation((host: FakeHost) => { host._unbindDistrictRows = unbindRows; });
+    componentDidMount(h);
+    expect(mockBindRows).toHaveBeenCalledWith(h);
+    componentWillUnmount(h);
+    expect(unbindRows).toHaveBeenCalledTimes(1);
+    expect(h._unbindDistrictRows).toBeNull();
+  });
 
   it("wires subscriptions, listeners, connecting state and the init timer", () => {
     const unbind = jest.fn();

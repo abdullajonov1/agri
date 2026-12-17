@@ -12,6 +12,10 @@ const mockBind = jest.fn((_h: unknown): (() => void) => mockUnbind);
 jest.mock("../../../../data/agri-filter-bus", () => ({ bindMasterFilter: (h: unknown): (() => void) => mockBind(h) }));
 const mockIsMapImage = jest.fn((): boolean => false);
 jest.mock("../../../../gis/feature-layer-data", () => ({ isMapImageOwnedLayer: (): boolean => mockIsMapImage() }));
+const mockUnbindRows = jest.fn();
+const mockOnRows = jest.fn((_l: unknown): (() => void) => mockUnbindRows);
+jest.mock("../../../../data/agri-geo-directory", () => ({ onDistrictRows: (l: unknown): (() => void) => mockOnRows(l) }));
+jest.mock("../../../../data/agri-table-facts", () => ({ ensureDistrictRows: jest.fn() }));
 jest.mock("../../../../shared/map-connection-service", () => ({ MAP_CONNECTION_RETRY_MS: 1000 }));
 
 import { asMock, makeStubHost } from "../__test-utils__/stub-host";
@@ -71,6 +75,15 @@ describe("componentDidMount", () => {
     expect(asMock(host.ensureInitialization)).toHaveBeenCalled();
     addSpy.mockRestore();
     lh.componentWillUnmount(host);
+  });
+  test("subscribes to district rows on mount and unsubscribes on unmount", () => {
+    mockOnRows.mockClear();
+    mockUnbindRows.mockClear();
+    const host = wired();
+    lh.componentDidMount(host);
+    expect(mockOnRows).toHaveBeenCalledTimes(1);
+    lh.componentWillUnmount(host);
+    expect(mockUnbindRows).toHaveBeenCalledTimes(1);
   });
   test("graph mode observes viewport; layer definition expression and data source are cleared", () => {
     const layer = { definitionExpression: "x" } as unknown as __esri.FeatureLayer;

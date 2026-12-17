@@ -150,6 +150,18 @@ describe("fetchAndStoreRegionDistrictMappings", () => {
     expect(asMock(host.storeRegionDistrictMappingRow)).toHaveBeenCalledWith("A", 1, "B", 2, 3);
     expect(host._turiToCropId).toEqual({ paxta: "3" });
   });
+  test("keeps the maps already merged when a later run finishes", async () => {
+    mockBootstrap.mockResolvedValue({ regionDistrictRows: [], turiCropRows: [] });
+    const host = wiredHost({}, {
+      _viloyatToRegion: { a: 1 },
+      _tumanToDistrict: { "region:1|b": 2 },
+      _tumanToDistrictVotes: { "region:1|b": 3 },
+    });
+    await fh.fetchAndStoreRegionDistrictMappings(host);
+    expect(host._viloyatToRegion).toEqual({ a: 1 });
+    expect(host._tumanToDistrict).toEqual({ "region:1|b": 2 });
+    expect(host._tumanToDistrictVotes).toEqual({ "region:1|b": 3 });
+  });
   test("swallows bootstrap failure", async () => {
     mockBootstrap.mockRejectedValue(new Error("boom"));
     await expect(fh.fetchAndStoreRegionDistrictMappings(wiredHost())).resolves.toBeUndefined();

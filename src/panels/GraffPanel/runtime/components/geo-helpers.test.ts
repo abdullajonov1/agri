@@ -2,6 +2,19 @@ jest.mock("jimu-arcgis", () => ({}));
 jest.mock("../graff-log", () => ({ graffLog: jest.fn(), graffDebugCatch: jest.fn() }));
 jest.mock("../../../../gis/feature-layer-data", () => ({ isMapImageOwnedLayer: (): boolean => false }));
 
+const mockEnsureRows = jest.fn();
+jest.mock("../../../../data/agri-table-facts", () => ({
+  ensureDistrictRows: (...args: unknown[]): unknown => mockEnsureRows(...args),
+}));
+let rowsListener: ((rows: unknown[]) => void) | null = null;
+const mockUnsubscribe = jest.fn();
+jest.mock("../../../../data/agri-geo-directory", () => ({
+  onDistrictRows: (l: (rows: unknown[]) => void): (() => void) => {
+    rowsListener = l;
+    return mockUnsubscribe;
+  },
+}));
+
 const mockGetLayer = jest.fn();
 jest.mock("../../../../gis/agri-table-data-source", () => ({
   getAgriTableDataLayer: (): unknown => mockGetLayer(),
@@ -17,6 +30,7 @@ jest.mock("../../../../gis/agri-vegetation-data-source", () => ({
 import type { GraffWidgetHost } from "../graff-host";
 import type { AgriGraffWidgetState } from "../graff-state";
 import {
+  bindDistrictRows,
   buildTumanNameClause,
   ensureRegionDistrictForSelection,
   eqAposSmart,
@@ -28,6 +42,7 @@ import {
   resolveCropIdForUniqueid,
   resolveDistrictNumber,
   storeRegionDistrictMappingRow,
+  unbindDistrictRows,
 } from "./geo-helpers";
 
 interface FakeHost {
@@ -166,8 +181,51 @@ describe("district mapping", () => {
   });
 });
 
+describe("district rows subscription", () => {
+  test("a viloyat's rows arriving later make its tumans resolvable, until unbound", () => {
+    const host = makeHost();
+    bindDistrictRows(host);
+    rowsListener?.([{ viloyat: "Sirdaryo", region: 1724, tuman: "Guliston", district: 1724401, count: 4 }]);
+    expect(resolveDistrictNumber(host, "Sirdaryo", "Guliston")).toBe(1724401);
+    unbindDistrictRows(host);
+    expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
+    unbindDistrictRows(host);
+    expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("ensureRegionDistrictForSelection", () => {
-  beforeEach(() => mockGetLayer.mockReset());
+  beforeEach(() => {
+    mockGetLayer.mockReset();
+    mockEnsureRows.mockReset();
+  });
+
+  test("known viloyat: loads its tumans first and sends no lookup query", async () => {
+    const host = makeHost({
+      regionalFilters: { viloyat: "Sirdaryo", tuman: "Guliston", yil: "2025", uzspace: "", vh: "" },
+    });
+    host._viloyatToRegion.sirdaryo = 1724;
+    mockEnsureRows.mockImplementation(() => {
+      storeRegionDistrictMappingRow(host, "Sirdaryo", 1724, "Guliston", 1724401, 4);
+      return Promise.resolve();
+    });
+    await ensureRegionDistrictForSelection(host);
+    expect(mockEnsureRows).toHaveBeenCalledWith("2025", 1724);
+    expect(mockGetLayer).not.toHaveBeenCalled();
+  });
+
+  test("known viloyat: still runs the lookup when the tuman stays unknown", async () => {
+    const queryFeatures = jest.fn(() => Promise.resolve({ features: [] }));
+    mockGetLayer.mockResolvedValue({ layer: { createQuery: (): Record<string, unknown> => ({}), queryFeatures } });
+    mockEnsureRows.mockResolvedValue(undefined);
+    const host = makeHost({
+      regionalFilters: { viloyat: "Sirdaryo", tuman: "Guliston", yil: "2025", uzspace: "", vh: "" },
+    });
+    host._viloyatToRegion.sirdaryo = 1724;
+    await ensureRegionDistrictForSelection(host);
+    expect(mockEnsureRows).toHaveBeenCalledTimes(1);
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
+  });
 
   test("no query when nothing to resolve", async () => {
     await ensureRegionDistrictForSelection(makeHost());

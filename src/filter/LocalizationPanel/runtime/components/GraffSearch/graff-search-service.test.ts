@@ -76,6 +76,7 @@ const searchHost = (init: FakeHostInit = {}): ReturnType<typeof makeFakeHost> =>
     runGraffAutoComplete: jest.fn(() => Promise.resolve()),
     clearFarmerSearchAndRestoreGeo: jest.fn(),
     applyFarmerSearchSelection: jest.fn(() => Promise.resolve()),
+    ensureRegionDistrictForSelection: jest.fn(() => Promise.resolve()),
     buildViloyatRegionClause: () => "region = 1703",
     buildTumanDistrictClause: () => "district = 17",
     getEffectiveViloyat: () => "",
@@ -410,7 +411,7 @@ describe("graff-search-service", () => {
       expect(jest.mocked(host.applyFarmerSearchSelection)).toHaveBeenCalledWith("111");
     });
 
-    test("viloyat-scoped search moves to the row tuman; name-only rows broadcast", () => {
+    test("viloyat-scoped search moves to the row tuman; name-only rows broadcast", async () => {
       const host = searchHost({
         state: { viloyat: "Andijon", tuman: "Asaka" },
         getEffectiveViloyat: () => "Andijon",
@@ -418,6 +419,7 @@ describe("graff-search-service", () => {
       });
       handleGraffSearchRowClick(host, { f_name: "Ali", district: "Shahrixon" });
       expect(host.state.tuman).toBe("Shahrixon");
+      await flush();
       expect(host._preFarmerSearchGeo).toEqual({ viloyat: "X", tuman: "" });
       expect(host._farmerSearchApplying).toBe(false);
       expect(jest.mocked(host.broadcastFilterState)).toHaveBeenCalled();
@@ -450,6 +452,22 @@ describe("graff-search-service", () => {
       expect(host._farmerFields).toHaveLength(2);
       expect(jest.mocked(host.fetchDataWithCurrentState)).toHaveBeenCalled();
       expect(host._farmerSearchApplying).toBe(false);
+    });
+
+    test("waits for the tuman's code before it builds the scope (jump from the republic)", async () => {
+      farmerFieldsMock.mockResolvedValue([]);
+      let isKnown = false;
+      const host = searchHost({
+        state: { yil: "2025", viloyat: "Andijon", tuman: "Asaka", selectedFarmerInn: "111" },
+        ensureRegionDistrictForSelection: jest.fn(() => {
+          isKnown = true;
+          return Promise.resolve();
+        }),
+        buildTumanDistrictClause: () => (isKnown ? "district = 17" : "tuman='Asaka'"),
+      });
+      await applyFarmerSearchSelection(host, "111");
+      expect(farmerFieldsMock).toHaveBeenCalledWith({ yil: "2025", region: 1703, district: 17, inn: "111" });
+      expect(farmerIdsMock).not.toHaveBeenCalled();
     });
 
     test("omits district when no tuman is selected", async () => {

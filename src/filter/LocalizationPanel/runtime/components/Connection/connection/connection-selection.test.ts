@@ -1,6 +1,8 @@
 jest.mock("../../../../../../data/agri-bootstrap", () => ({
   getAgriDashboardBootstrap: jest.fn(),
 }));
+jest.mock("../../../../../../data/agri-table-facts", () => ({ ensureDistrictRows: jest.fn() }));
+jest.mock("../../../../../../data/agri-geo-directory", () => ({ onDistrictRows: jest.fn() }));
 jest.mock("../../../../../localization/resolve-geo-codes", () => ({
   storeScopedRegionDistrictMapping: jest.fn(),
   hasDistrictMappingForSelection: jest.fn(),
@@ -11,6 +13,8 @@ jest.mock("../../../../../../shared/agri-crop-labels", () => ({
 }));
 jest.mock("../../localization-log", () => ({ agriLog: jest.fn(), debugCatch: jest.fn() }));
 
+import { ensureDistrictRows } from "../../../../../../data/agri-table-facts";
+import { onDistrictRows } from "../../../../../../data/agri-geo-directory";
 import { getTuriCropLookupKey } from "../../../../../../shared/agri-crop-labels";
 import { getAgriDashboardBootstrap } from "../../../../../../data/agri-bootstrap";
 import {
@@ -19,6 +23,7 @@ import {
 } from "../../../../../localization/resolve-geo-codes";
 import { makeFakeHost, type FakeHostInit } from "../../__test-utils__/fake-host";
 import {
+  bindDistrictRows,
   ensureCropIdForSelection,
   ensureRegionDistrictForSelection,
   fetchAndStoreRegionDistrictMappings,
@@ -69,6 +74,20 @@ describe("fetchAndStoreRegionDistrictMappings", () => {
     expect(storeScopedRegionDistrictMapping).toHaveBeenCalledTimes(4);
     expect(m(storeScopedRegionDistrictMapping).mock.calls[0][0]).toBe("And");
     expect(m(storeScopedRegionDistrictMapping).mock.calls[0][7]).toMatchObject({ count: 5 });
+  });
+
+  it("keeps tumans already merged when a later run finishes", async () => {
+    m(getAgriDashboardBootstrap).mockResolvedValue({ regionDistrictRows: [], turiCropRows: [] });
+    const h = makeFakeHost({
+      getGeoCodeHelpers: () => ({ normalizeApos: (s: string) => s, makeRegionDistrictKey: (s) => String(s) }),
+      _viloyatToRegion: { andijon: 3 },
+      _tumanToDistrict: { "region:3|asaka": 9 },
+      _regionToViloyat: { "3": "Andijon" },
+    });
+    await fetchAndStoreRegionDistrictMappings(h);
+    expect(h._viloyatToRegion).toEqual({ andijon: 3 });
+    expect(h._tumanToDistrict).toEqual({ "region:3|asaka": 9 });
+    expect(h._regionToViloyat).toEqual({ "3": "Andijon" });
   });
 
   it("swallows bootstrap failures and leaves maps untouched", async () => {
@@ -187,5 +206,53 @@ describe("ensureCropIdForSelection", () => {
     const b = queryLayer([]);
     m(b.layer.queryFeatures).mockRejectedValue(new Error("x"));
     await expect(ensureCropIdForSelection(base(b.layer))).resolves.toBeUndefined();
+  });
+});
+
+describe("bindDistrictRows", () => {
+  const helpers = { normalizeApos: (s: string) => s, makeRegionDistrictKey: (s: string | null | undefined) => String(s ?? "") };
+
+  it("merges rows of a viloyat arriving later, and stops after unbinding", () => {
+    const unsubscribe = jest.fn();
+    m(onDistrictRows).mockReturnValue(unsubscribe);
+    const h = makeFakeHost({ getGeoCodeHelpers: () => helpers });
+    bindDistrictRows(h);
+    const listener = m(onDistrictRows).mock.calls[0][0] as (rows: unknown[]) => void;
+    listener([{ viloyat: "Andijon", region: 3, tuman: "Asaka", district: 9, count: 4 }]);
+    expect(storeScopedRegionDistrictMapping).toHaveBeenCalledTimes(1);
+    expect(m(storeScopedRegionDistrictMapping).mock.calls[0].slice(0, 4)).toEqual(["Andijon", 3, "Asaka", 9]);
+    expect(h._regionToViloyat).toEqual({ "3": "Andijon" });
+    h._unbindDistrictRows?.();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ensureRegionDistrictForSelection without a lookup query", () => {
+  it("loads the viloyat's tumans first and skips the lookup once the tuman is known", async () => {
+    m(hasDistrictMappingForSelection).mockReturnValueOnce(false).mockReturnValue(true);
+    const { layer } = queryLayer([[]]);
+    const h = makeFakeHost({
+      getGeoCodeHelpers: () => ({ normalizeApos: (s: string) => s, makeRegionDistrictKey: (s) => String(s ?? "").toLowerCase() }),
+      eqAposSmart: (f: string, v: string) => `${f}='${v}'`,
+      _viloyatToRegion: { andijon: 3 },
+      state: { featureLayer: layer, featureLayers: [], viloyat: "Andijon", tuman: "Asaka", yil: "2025" },
+    });
+    await ensureRegionDistrictForSelection(h);
+    expect(ensureDistrictRows).toHaveBeenCalledWith("2025", 3, { lockedViloyat: undefined });
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
+  });
+
+  it("still runs the lookup when the tuman stays unknown", async () => {
+    m(hasDistrictMappingForSelection).mockReturnValue(false);
+    const { layer, queries } = queryLayer([[]]);
+    const h = makeFakeHost({
+      getGeoCodeHelpers: () => ({ normalizeApos: (s: string) => s, makeRegionDistrictKey: (s) => String(s ?? "").toLowerCase() }),
+      eqAposSmart: (f: string, v: string) => `${f}='${v}'`,
+      _viloyatToRegion: { andijon: 3 },
+      state: { featureLayer: layer, featureLayers: [], viloyat: "Andijon", tuman: "Asaka", yil: "2025" },
+    });
+    await ensureRegionDistrictForSelection(h);
+    expect(ensureDistrictRows).toHaveBeenCalledTimes(1);
+    expect(queries[0].where).toBe("(tuman='Asaka')");
   });
 });

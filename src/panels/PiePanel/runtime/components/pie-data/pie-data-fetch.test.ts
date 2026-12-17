@@ -24,6 +24,11 @@ jest.mock("../../../../../data/agri-table-facts", () => ({
   getTableStats: (f: unknown): unknown => mockGetTableStats(f),
 }));
 
+const mockFarmerFields = jest.fn();
+jest.mock("../../../../../data/agri-farmer-fields", () => ({
+  getFarmerFieldsForFilter: (f: unknown, inn: string): unknown => mockFarmerFields(f, inn),
+}));
+
 import type { PieWidgetHost } from "../../pie-host";
 import type { AgriPieState } from "../../widget";
 import {
@@ -93,6 +98,7 @@ beforeEach(() => {
   mockGetLayer.mockResolvedValue({ layer: { objectIdField: "OID" } });
   mockVhIds.mockReturnValue(null);
   mockGetTableStats.mockResolvedValue(null);
+  mockFarmerFields.mockResolvedValue(null);
   mockExpand.mockImplementation((ids: string[]) => Promise.resolve(ids.map((i) => i.toUpperCase())));
 });
 
@@ -304,6 +310,20 @@ describe("_doFetchCategoryData", () => {
     expect(host.state.selectedCategories).toEqual([]);
     expect(host._hasCompletedFetch).toBe(true);
     expect(host._lastFetchKey).not.toBe("");
+  });
+
+  it("sums a farmer's crops from the rows the search already loaded", async () => {
+    mockFarmerFields.mockResolvedValue([
+      { uniqueid: "a", cropId: "1", maydon: 30 },
+      { uniqueid: "b", cropId: "1", maydon: 10 },
+      { uniqueid: "c", cropId: "2", maydon: 60 },
+    ]);
+    const host = makeHost({ farmerInn: "123", viloyat: "V", tuman: "T" });
+    await _doFetchCategoryData(host);
+    expect(mockFarmerFields).toHaveBeenCalledWith(expect.objectContaining({ viloyat: "V", tuman: "T" }), "123");
+    expect(host.queryCategoryStatsJSON).not.toHaveBeenCalled();
+    expect(host.state.categoryData.totalValue).toBe(100);
+    expect(host.state.categoryData.categories).toHaveLength(2);
   });
 
   it("falls back to the layer query when farmerInn is set", async () => {
