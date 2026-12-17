@@ -7,6 +7,7 @@ import { clearAgriAdminBoundaries, syncAgriAdminBoundaries, queryAgriAdminBounda
 import { zoomGoToDurationMsForReason, isDistrictZoomPath, districtAdminExpandFactor, districtFallbackRegionExpandFactor, shouldSkipHomeGoTo, pickHomeExtentCandidate, homeGoToDurationMs, preferShownRegionYearExtent, raceRegionExtentPick, planCropNdviExtentSource, zoomExpandFactorForReason } from "../../../../../localization/map-zoom-target";
 import { collectShownRegionYearQueryTargets, readQueryableDefinitionExpression, unionMapExtents, unionShownRegionYearFullExtents, canQuerySpatialFeatureExtent, readSpatialFeatureExtentWhere, appendSpatialFeatureExtent } from "../../../../../localization/map-shown-extent";
 import { getDetachedQueryLayerFor, isMapImageOwnedLayer, safeLoadMapLayer } from "../../../../../../gis/feature-layer-data";
+import { claimRegionYearZoomHold, releaseRegionYearZoomHold } from "../region-year-layers";
 import { arcgisEaseInOut, errorMessage, errorName } from "../../../../../../shared/agri-plain-object";
 
 /** View animation members read before goTo (MapView exposes them). */
@@ -17,13 +18,50 @@ interface ViewAnimationLike {
 /** Runtime `fullExtent` some web maps carry (not in the Map typings). */
 type MapWithFullExtent = __esri.Map & { fullExtent?: __esri.Extent | null };
 
+/** Longest wait for the boundary extent before the field extent is queried. */
+const BOUNDARY_EXTENT_WAIT_MS = 2500;
+
+/** True when this selection will be followed by a geography zoom. */
+const willZoomAfterApply = (
+  host: LocalizationHost,
+  zoomRequest: MapZoomRequest,
+): boolean => {
+  if (!isGeographyZoomReason(zoomRequest.reason)) return false;
+  return shouldNavigateMapZoom({
+    zoomEnabled: host.props.config?.settings?.zoomToSelection !== false,
+    zoomMode: zoomRequest.mode,
+    hasActiveMapView: Boolean(host.state.activeMapView),
+    zoomReason: zoomRequest.reason,
+    polygonMode: host.state.polygonMode,
+    justExitedPolygonMode:
+      host._prevPolygonModeForZoomGuard && !host.state.polygonMode,
+  });
+};
+
+/**
+ * Apply filters and zoom. While a zoom is pending the region-year MapImage
+ * parent stays hidden, so the service exports once at the final extent.
+ */
 export const applyMapFiltersOptimized = async (
   host: LocalizationHost,
   zoomRequest: MapZoomRequest = { mode: "none", reason: "other" },
   isApplyCurrent?: () => boolean,
 ): Promise<void> => {
   if (!host._isMounted || host.state.connectionStatus !== "connected") return;
+  const requestId = host._zoomRequestId + 1;
+  claimRegionYearZoomHold(host, requestId, willZoomAfterApply(host, zoomRequest));
+  try {
+    await runApplyMapFilters(host, zoomRequest, isApplyCurrent);
+  } finally {
+    releaseRegionYearZoomHold(host, requestId);
+  }
+};
 
+const runApplyMapFilters = async (
+  host: LocalizationHost,
+  zoomRequest: MapZoomRequest,
+  isApplyCurrent?: () => boolean,
+): Promise<void> => {
   const requestId = ++host._zoomRequestId;
   const { featureLayer, featureLayers, activeMapView } = host.state;
   const primaryLayer = featureLayer ?? featureLayers?.[0];
@@ -439,6 +477,23 @@ export const applyMapFiltersOptimized = async (
     }
   };
 
+  /** True when the boundary lookup settled within the wait limit. */
+  const boundarySettledInTime = async (
+    boundaryPromise: Promise<void>,
+  ): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false);
+      }, BOUNDARY_EXTENT_WAIT_MS);
+    });
+    try {
+      return await Promise.race([boundaryPromise.then(() => true), limit]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   try {
     agriLog("zoom:navigate-start", {
       reason: zoomRequest.reason,
@@ -450,9 +505,12 @@ export const applyMapFiltersOptimized = async (
     });
 
     if (isDistrictZoomPath(zoomRequest.reason, host.state.tuman || "")) {
-      // Start field extent in parallel so admin miss → fallback is warm.
-      const fieldFallbackPromise = queryShownRegionYearExtent();
-      await resolveAdminBoundaryExtent();
+      // Boundary first; the field extent query starts only when the boundary
+      // is slow (a miss is handled below), so a loaded outline costs no query.
+      let fieldFallbackPromise: Promise<__esri.Extent | null> | null = null;
+      const inTime = await boundarySettledInTime(resolveAdminBoundaryExtent());
+      if (isStale()) return;
+      if (!inTime) fieldFallbackPromise = queryShownRegionYearExtent();
       if (!isEmptyExtent(adminBoundary.extent) && !isStale()) {
         agriLog("zoom:district:admin-boundary", {
           district: host.state.tuman,
@@ -469,10 +527,11 @@ export const applyMapFiltersOptimized = async (
           district: host.state.tuman,
         });
       } else {
-        const [fallback] = await Promise.all([
-          fieldFallbackPromise,
-          resolveAdminBoundaryExtent(),
-        ]);
+        const fallback = await (fieldFallbackPromise ??
+          queryShownRegionYearExtent());
+        if (isEmptyExtent(fallback) && !isStale()) {
+          await resolveAdminBoundaryExtent();
+        }
         if (!isEmptyExtent(fallback) && !isStale()) {
           agriLog("zoom:district:fallback-region", {});
           await navigate(
@@ -540,17 +599,23 @@ export const applyMapFiltersOptimized = async (
     let mergedExtent: __esri.Extent | null = null;
 
     if (useShownRegionExtent) {
-      // Race field queryExtent vs admin outline — don't wait for the slow
-      // detached MapImage extent when admin region is already ready.
-      const fieldPromise = queryShownRegionYearExtent();
+      // Boundary first: a usable region outline needs no field query. Field
+      // extent starts only on a boundary miss or after the wait limit, then
+      // races the still-pending boundary lookup.
       const adminPromise = resolveAdminBoundaryExtent();
-      const raced = await raceRegionExtentPick({
-        fieldPromise,
-        adminPromise,
-        getAdminExtent: () => adminBoundary.extent,
-        getAdminLevel: () => adminBoundary.level,
-        isEmptyExtent,
-      });
+      await boundarySettledInTime(adminPromise);
+      if (isStale()) return;
+      const hasRegionBoundary =
+        adminBoundary.level === "region" && !isEmptyExtent(adminBoundary.extent);
+      const raced = hasRegionBoundary
+        ? { source: "admin-region" as const, extent: adminBoundary.extent }
+        : await raceRegionExtentPick({
+            fieldPromise: queryShownRegionYearExtent(),
+            adminPromise,
+            getAdminExtent: () => adminBoundary.extent,
+            getAdminLevel: () => adminBoundary.level,
+            isEmptyExtent,
+          });
       if (raced.source === "field") {
         mergedExtent = raced.extent;
         agriLog("zoom:region:field-extent", {

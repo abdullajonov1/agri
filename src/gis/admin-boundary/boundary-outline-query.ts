@@ -398,12 +398,39 @@ export async function queryAndDrawOutline(
   };
 }
 
+/**
+ * Union of the outline features already loaded (or in flight) for this layer
+ * and WHERE — saves a queryExtent round trip. Null when none carries an extent.
+ */
+async function extentFromCachedOutline(
+  queryLayer: FeatureLayer,
+  where: string,
+): Promise<Extent | null> {
+  const perLayer = outlineCache.get(queryLayer);
+  if (!perLayer) return null;
+  const prefix = `${where}|`;
+  for (const [key, pending] of Array.from(perLayer.entries())) {
+    if (!key.startsWith(prefix)) continue;
+    try {
+      const value = await pending;
+      if (!Array.isArray(value)) continue;
+      const extent = extentFromFeatures(value as Graphic[]);
+      if (extent) return extent;
+    } catch {
+      /* failed outline load — fall back to the extent query */
+    }
+  }
+  return null;
+}
+
 /** Extent-only admin boundary lookup — no map draw (use before zoom). */
 export async function queryLayerExtentOnly(
   queryLayer: FeatureLayer | null,
   where: string,
 ): Promise<Extent | null> {
   if (!queryLayer || !where || where === "1=0") return null;
+  const fromOutline = await extentFromCachedOutline(queryLayer, where);
+  if (fromOutline) return fromOutline;
   try {
     return await cachedPerLayer(
       queryLayer,
