@@ -12,6 +12,7 @@ jest.mock("../../../gis/feature-layer-data", () => ({
 jest.mock("../../../gis/agri-table-data-source", () => ({ AGRI_TABLE_JOIN_FIELD: "uniqueid" }));
 jest.mock("../../../data/agri-uniqueid-sql", () => ({
   buildUniqueidUpperEqualsWhere: (id: string, f: string): string => `UPPER(${f})='${id.toUpperCase()}'`,
+  normalizeUniqueidKey: (v: string | null | undefined): string => String(v ?? "").replace(/[{}]/g, "").trim().toLowerCase(),
   stripUniqueidBraces: (v: string | null | undefined): string => String(v ?? "").replace(/[{}]/g, ""),
 }));
 jest.mock("../../../gis/agri-polygon-api-source", () => ({
@@ -26,6 +27,7 @@ jest.mock("./graff-map-utils", () => ({
 const mockCopy = jest.fn();
 jest.mock("./graff-clipboard", () => ({ copyUniqueIdToClipboard: (s: string): unknown => mockCopy(s) }));
 
+import { clearFieldFeatureCache } from "../../../gis/field-feature-cache";
 import { asMock, makeStubHost } from "./__test-utils__/stub-host";
 import type { AgriGraffWidgetState } from "./graff-state";
 import type { GraffMapInteractionHost } from "./graff-map-interaction";
@@ -203,6 +205,7 @@ describe("handleGraffRowClick", () => {
   });
 
   beforeEach(() => {
+    clearFieldFeatureCache();
     mockDetachedFor.mockReset();
     mockIdentity.mockClear();
   });
@@ -254,6 +257,9 @@ describe("handleGraffRowClick", () => {
       { getTableSpatialQueryCandidates: jest.fn(() => [spatial("http://a"), spatial("http://b")]) },
     );
     await mi.handleGraffRowClick(host, { uniqueid: "abc" });
+    const queryFeatures = (detached as { queryFeatures: jest.Mock }).queryFeatures;
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
+    expect(queryFeatures.mock.calls[0][0]).toMatchObject({ where: "uniqueid='abc'", returnGeometry: true });
     expect(mockDetachedFor).toHaveBeenCalledTimes(1);
     expect(asMock(host.highlightFeature)).toHaveBeenCalledWith(feature, view);
     expect(host._extentBeforeTableSelection).toBe("cloned");

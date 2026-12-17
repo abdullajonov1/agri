@@ -97,6 +97,24 @@ describe("AgriIndicatorYield", () => {
     expect(screen.getByTestId("count").textContent).toBe("7.25");
   });
 
+  it("with crops selected uses the field row when its turi matches, without a query", async () => {
+    mockRecord.mockResolvedValue({ yil: "2024", yld: 6.5, turi: "Bugdoy" });
+    await mount();
+    await send({ filters: { yil: "2024", polygonMode: true, uniqueid: "u-1", turlar: ["bugdoy", "Paxta"] } });
+    expect(mockStats).not.toHaveBeenCalled();
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(screen.getByTestId("count").textContent).toBe("6.5");
+  });
+
+  it("with crops selected shows the empty state without a query when the row crop is not selected", async () => {
+    mockRecord.mockResolvedValue({ yil: "2024", yld: 6.5, turi: "Paxta" });
+    await mount();
+    await send({ filters: { yil: "2024", polygonMode: true, uniqueid: "u-1", turlar: ["Bugdoy"] } });
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(mockStats).not.toHaveBeenCalled();
+    expect(screen.getByTestId("count").textContent).toBe("-");
+  });
+
   it("shows a dash when the field row has no yld", async () => {
     mockRecord.mockResolvedValue({ yil: "2024", yld: null });
     await mount();

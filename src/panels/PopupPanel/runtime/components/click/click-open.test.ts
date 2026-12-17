@@ -17,6 +17,7 @@ jest.mock("../../../../../gis/feature-layer-data", () => ({
   getAgriLayerMapKey: (l: { url?: string }) => l?.url || "",
 }));
 
+import { clearFieldFeatureCache, getFieldFeatureByUniqueid } from "../../../../../gis/field-feature-cache";
 import {
   fetchLatestVegetationIndices,
   findAttributeValueCaseInsensitive,
@@ -176,6 +177,7 @@ describe("click-open: openPopupForUniqueid", () => {
   };
 
   beforeEach(() => {
+    clearFieldFeatureCache();
     view.goTo.mockClear();
     view.extent.clone.mockClear();
   });
@@ -228,14 +230,37 @@ describe("click-open: openPopupForUniqueid", () => {
     expect(s.host.schedulePopupLayoutAfterContent).toHaveBeenCalled();
   });
 
-  test("tries brace-wrapped variant when plain query is empty", async () => {
+  test("skips the object-id query when the lookup feature already has geometry and all fields", async () => {
+    const s = setup();
+    await openPopupForUniqueid(s.host, "u1", { zoom: false });
+    expect(s.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(s.host.queryFeatureByObjectIdCached).not.toHaveBeenCalled();
+    expect(s.host.state.selectedOID).toBe(5);
+  });
+
+  test("reuses the feature a Graff row selection already loaded (one sublayer query)", async () => {
+    const s = setup();
+    const layer = (await s.host.resolveClickLayers({} as never, {} as never))[0] as __esri.FeatureLayer;
+    await getFieldFeatureByUniqueid(layer, "U1");
+    await openPopupForUniqueid(s.host, "u1", { zoom: false });
+    expect(s.queryFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  test("still queries by object id when the feature lacks geometry", async () => {
+    const s = setup();
+    s.queryFeatures.mockResolvedValue({ features: [asGraphic({ attributes: { OBJECTID: 5 } })] });
+    await openPopupForUniqueid(s.host, "u1", { zoom: false });
+    expect(s.host.queryFeatureByObjectIdCached).toHaveBeenCalledTimes(1);
+  });
+
+  test("tries the UPPER/braced form when plain query is empty", async () => {
     const s = setup();
     s.queryFeatures
       .mockResolvedValueOnce({ features: [] })
       .mockRejectedValueOnce(new Error("bad"));
     await openPopupForUniqueid(s.host, "u1");
     expect(s.queryFeatures).toHaveBeenCalledTimes(2);
-    expect(s.createQuery().where).toBe("uniqueid='{u1}'");
+    expect(s.createQuery().where).toContain("UPPER(uniqueid)=UPPER('{u1}')");
     expect(s.host.state.showPopup).toBe(false);
     expect(s.host.state.loading).toBe(false);
   });

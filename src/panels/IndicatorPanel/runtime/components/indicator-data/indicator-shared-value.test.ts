@@ -49,6 +49,19 @@ describe("resolveSharedIndicatorValue", () => {
     expect(mockStats).not.toHaveBeenCalled();
   });
 
+  it("uses the polygon row when its crop is among the selected crops", async () => {
+    mockRecord.mockResolvedValue({ maydon: 4, yil: "2025", turi: "Bugdoy" });
+    expect(await run({ selectedUniqueid: "x", selectedYerToifalari: ["bugdoy"] })).toBe(4);
+    expect(await run({ selectedUniqueid: "x", selectedYerToifas: "BUGDOY" })).toBe(4);
+    expect(mockStats).not.toHaveBeenCalled();
+  });
+
+  it("returns the empty total without a query when the polygon crop is not selected", async () => {
+    mockRecord.mockResolvedValue({ maydon: 4, yil: "2025", turi: "Paxta" });
+    expect(await run({ selectedUniqueid: "x", selectedYerToifalari: ["Bugdoy"] })).toBe(0);
+    expect(mockStats).not.toHaveBeenCalled();
+  });
+
   it("returns null when the polygon row is missing or from another year", async () => {
     mockRecord.mockResolvedValueOnce(null);
     expect(await run({ selectedUniqueid: "x" })).toBeNull();
