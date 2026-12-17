@@ -218,6 +218,63 @@ async function fetchSummaryRows(where: string): Promise<VegetationSeriesRow[]> {
   return mapSummaryRows(features.map((f) => f.attributes ?? {}));
 }
 
+export const vegetationSummaryScopeCache = new Map<
+  string,
+  Promise<VegetationSeriesRow[]>
+>();
+
+function errorReason(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Region requests without a crop share one scope-only query (series + dates). */
+function isMergedScope(params: VegetationRegionalTimeseriesParams): boolean {
+  return params.region != null && !params.ndviStatus && buildCropClause(params) === null;
+}
+
+function loadScopeRows(where: string): Promise<VegetationSeriesRow[]> {
+  return rememberAsync({
+    memory: vegetationSummaryScopeCache,
+    namespace: "veg-summary-scope",
+    key: where,
+    factory: () => fetchSummaryRows(where),
+  });
+}
+
+function filterRowsByRange(
+  rows: VegetationSeriesRow[],
+  startDate: string,
+  endDate: string,
+): VegetationSeriesRow[] {
+  return rows.filter((row) => {
+    const ymd = formatArcgisDateToYmd(row.date);
+    return ymd !== "" && ymd >= startDate && ymd <= endDate;
+  });
+}
+
+async function loadSeriesRows(
+  params: VegetationRegionalTimeseriesParams,
+  where: string,
+): Promise<VegetationSeriesRow[]> {
+  if (!isMergedScope(params)) {
+    return rememberAsync({
+      memory: vegetationSummaryTimeseriesCache,
+      namespace: LOG_CACHE_NAMESPACE,
+      key: where,
+      factory: () => fetchSummaryRows(where),
+    });
+  }
+  const scopeWhere = buildSummaryDatesWhere(params);
+  if (scopeWhere === null) throw new Error("scope not applicable");
+  const rows = filterRowsByRange(
+    await loadScopeRows(scopeWhere),
+    String(params.startDate),
+    String(params.endDate),
+  );
+  if (rows.length === 0) throw new Error("no summary rows");
+  return rows;
+}
+
 export async function queryIndexSummaryTimeseries(
   params: VegetationRegionalTimeseriesParams,
 ): Promise<VegetationSeriesRow[] | null> {
@@ -225,21 +282,13 @@ export async function queryIndexSummaryTimeseries(
   if (where === null) return null;
   if (where === ACCESS_NONE) return [];
   try {
-    const rows = await rememberAsync({
-      memory: vegetationSummaryTimeseriesCache,
-      namespace: LOG_CACHE_NAMESPACE,
-      key: where,
-      factory: () => fetchSummaryRows(where),
-    });
+    const rows = await loadSeriesRows(params, where);
     agroV5Log("summary:ok", { rows: rows.length }, LOG_TOPIC);
     return rows;
   } catch (err) {
     agroV5Log(
       "summary:fallback",
-      {
-        reason: err instanceof Error ? err.message : String(err),
-        where: where.slice(0, LOG_WHERE_MAX),
-      },
+      { reason: errorReason(err), where: where.slice(0, LOG_WHERE_MAX) },
       LOG_TOPIC,
     );
     return null;
@@ -293,6 +342,32 @@ async function fetchSummaryDates(where: string): Promise<string[]> {
   return Array.from(dates).sort();
 }
 
+function datesFromScopeRows(rows: VegetationSeriesRow[]): string[] {
+  const dates = new Set<string>();
+  for (const row of rows) {
+    if (!(Number(row.polygon_count) > 0)) continue;
+    const ymd = formatArcgisDateToYmd(row.date);
+    if (ymd) dates.add(ymd);
+  }
+  if (dates.size === 0) throw new Error("no summary dates");
+  return Array.from(dates).sort();
+}
+
+function loadAvailableDates(
+  params: { region?: number; district?: number },
+  where: string,
+): Promise<string[]> {
+  if (params.region != null) {
+    return loadScopeRows(where).then(datesFromScopeRows);
+  }
+  return rememberAsync({
+    memory: vegetationSummaryDatesCache,
+    namespace: "veg-summary-dates",
+    key: where,
+    factory: () => fetchSummaryDates(where),
+  });
+}
+
 export async function queryIndexSummaryAvailableDates(params: {
   region?: number;
   district?: number;
@@ -301,21 +376,13 @@ export async function queryIndexSummaryAvailableDates(params: {
   if (where === null) return null;
   if (where === ACCESS_NONE) return [];
   try {
-    const dates = await rememberAsync({
-      memory: vegetationSummaryDatesCache,
-      namespace: "veg-summary-dates",
-      key: where,
-      factory: () => fetchSummaryDates(where),
-    });
+    const dates = await loadAvailableDates(params, where);
     agroV5Log("summary-dates:ok", { count: dates.length }, LOG_TOPIC);
     return dates;
   } catch (err) {
     agroV5Log(
       "summary-dates:fallback",
-      {
-        reason: err instanceof Error ? err.message : String(err),
-        where: where.slice(0, LOG_WHERE_MAX),
-      },
+      { reason: errorReason(err), where: where.slice(0, LOG_WHERE_MAX) },
       LOG_TOPIC,
     );
     return null;
