@@ -2,7 +2,12 @@ jest.mock("../../../../../../data/agri-query-gateway", () => ({
   dedupedQueryFeatureCount: jest.fn(),
 }));
 
+jest.mock("../../../../../../data/agri-table-facts", () => ({
+  getTableStats: jest.fn(),
+}));
+
 import { dedupedQueryFeatureCount } from "../../../../../../data/agri-query-gateway";
+import { getTableStats } from "../../../../../../data/agri-table-facts";
 import { makeFakeHost } from "../../__test-utils__/fake-host";
 import { fetchDataWithCurrentState } from "./map-filter-fetch";
 
@@ -10,8 +15,84 @@ const countMock = dedupedQueryFeatureCount as jest.Mock;
 const layer = (def = "x=1", title = "L"): __esri.FeatureLayer =>
   ({ definitionExpression: def, title }) as unknown as __esri.FeatureLayer;
 
+const statsMock = getTableStats as jest.Mock;
+
 describe("fetchDataWithCurrentState", () => {
-  beforeEach(() => countMock.mockReset());
+  beforeEach(() => {
+    countMock.mockReset();
+    statsMock.mockReset();
+    statsMock.mockResolvedValue(null);
+  });
+
+  it("uses VH ids length without any count query", async () => {
+    const h = makeFakeHost({
+      _vhMapUniqueIds: ["a", "b", "c"],
+      setMapNoData: jest.fn(),
+      state: { connectionStatus: "connected", featureLayers: [layer()], vh: "good" },
+    });
+    await fetchDataWithCurrentState(h);
+    expect(countMock).not.toHaveBeenCalled();
+    expect(statsMock).not.toHaveBeenCalled();
+    expect(h.state.totalRecordCount).toBe(3);
+    expect(h.state.loading).toBe(false);
+    expect(h.setMapNoData).toHaveBeenCalledWith(false, "vegetation");
+  });
+
+  it("uses shared facts count for one layer without farmer filter", async () => {
+    statsMock.mockResolvedValue({ count: 42 });
+    const h = makeFakeHost({
+      buildWhereForLayer: jest.fn(() => "a=1"),
+      setMapNoData: jest.fn(),
+      getSelectedTurlar: jest.fn(() => ["7"]),
+      state: { connectionStatus: "connected", featureLayer: layer(), yil: "2025", tuman: "5", turi: "t" },
+    });
+    await fetchDataWithCurrentState(h);
+    expect(countMock).not.toHaveBeenCalled();
+    expect(statsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ yil: "2025", tuman: "5", turi: "t", turlar: ["7"] }),
+    );
+    expect(h.state.totalRecordCount).toBe(42);
+  });
+
+  it("falls back to count query when facts are null", async () => {
+    countMock.mockResolvedValue(8);
+    const h = makeFakeHost({
+      buildWhereForLayer: jest.fn(() => "a=1"),
+      setMapNoData: jest.fn(),
+      state: { connectionStatus: "connected", featureLayer: layer() },
+    });
+    await fetchDataWithCurrentState(h);
+    expect(countMock).toHaveBeenCalledTimes(1);
+    expect(h.state.totalRecordCount).toBe(8);
+  });
+
+  it("skips facts when a farmer is selected", async () => {
+    countMock.mockResolvedValue(1);
+    const h = makeFakeHost({
+      buildWhereForLayer: jest.fn(() => "a=1"),
+      setMapNoData: jest.fn(),
+      state: { connectionStatus: "connected", featureLayer: layer(), selectedFarmerInn: "123" },
+    });
+    await fetchDataWithCurrentState(h);
+    expect(statsMock).not.toHaveBeenCalled();
+    expect(countMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a stale run while facts are pending", async () => {
+    let resolve: (v: { count: number }) => void = () => undefined;
+    statsMock.mockReturnValue(new Promise((r) => { resolve = r; }));
+    const h = makeFakeHost({
+      buildWhereForLayer: jest.fn(() => "a=1"),
+      setMapNoData: jest.fn(),
+      state: { connectionStatus: "connected", featureLayer: layer() },
+    });
+    const p = fetchDataWithCurrentState(h);
+    h._filterDataRequestId += 1;
+    resolve({ count: 9 });
+    await p;
+    expect(h.setMapNoData).not.toHaveBeenCalled();
+    expect(h.state.totalRecordCount).not.toBe(9);
+  });
 
   it("does nothing when unmounted or not connected", async () => {
     const h = makeFakeHost({ _isMounted: false, state: { connectionStatus: "connected" } });
