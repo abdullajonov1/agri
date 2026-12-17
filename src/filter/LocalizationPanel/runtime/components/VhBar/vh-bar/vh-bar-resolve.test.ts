@@ -32,7 +32,6 @@ const resolveHost = (init: FakeHostInit = {}): FakeHost => {
     getCropIdsForVhUniqueIdScope: () => [],
     resolveCropIdForTuri: () => undefined,
     broadcastFilterState: jest.fn(),
-    resolveVhRegionChartUniqueIdsBackground: jest.fn(() => Promise.resolve()),
     _vhResolveGen: 0,
     ...init,
     state: { viloyat: "Andijon", vh: "2-Yaxshi", yil: "2025", ...init.state },
@@ -115,50 +114,25 @@ describe("resolveVhMapUniqueIds", () => {
     expect(host._vhUniqueIdsCropScoped).toBe(false);
   });
 
-  test("district scope uses parallel viloyat-wide fetch and rebroadcasts", async () => {
-    let releaseRegion: (ids: string[]) => void = () => undefined;
-    const regionIds = new Promise<string[]>((r) => { releaseRegion = r; });
-    idsMock.mockImplementation((q: IdQuery) => (q.district === 17 ? Promise.resolve(["d1"]) : regionIds));
+  test("district scope queries only district ids and leaves region ids null", async () => {
+    idsMock.mockImplementation(async (q: IdQuery) => (q.district === 17 ? ["d1"] : ["region"]));
     const host = resolveHost({ state: { tuman: "Asaka", ndviDateOptions: ["2025-06-01"] } });
     await expect(resolveVhMapUniqueIds(host)).resolves.toEqual(["d1"]);
-    expect(host._vhRegionChartUniqueIds).toBeNull();
-    releaseRegion(["v1", "v2"]);
     await flush();
-    expect(host._vhRegionChartUniqueIds).toEqual(["v1", "v2"]);
-    expect(host._reuseVhBarDataOnNextBroadcast).toBe(true);
-    expect(jest.mocked(host.broadcastFilterState)).toHaveBeenCalled();
-  });
-
-  test("district scope uses cached viloyat-wide ids", async () => {
-    idsMock.mockResolvedValue(["d1"]);
-    const host = resolveHost({ state: { tuman: "Asaka", ndviDateOptions: ["2025-06-01"] } });
-    host._vhUniqueIdCache["yaxshi|2025-06-01|1703||"] = ["cachedRegion"];
-    await resolveVhMapUniqueIds(host);
-    expect(host._vhRegionChartUniqueIds).toEqual(["cachedRegion"]);
-  });
-
-  test("district scope defers to background resolve when dates differ", async () => {
-    idsMock.mockImplementation(async (q: IdQuery) => (q.district === 17 && q.date === "2025-05-01" ? ["d1"] : []));
-    const host = resolveHost({ state: { tuman: "Asaka", ndviDateOptions: ["2025-05-01", "2025-06-01"] } });
-    await expect(resolveVhMapUniqueIds(host)).resolves.toEqual(["d1"]);
+    expect(idsMock.mock.calls.map((c) => c[0].district)).toEqual([17]);
+    expect(host._vhMapUniqueIds).toEqual(["d1"]);
     expect(host._vhRegionChartUniqueIds).toBeNull();
-    expect(jest.mocked(host.resolveVhRegionChartUniqueIdsBackground)).toHaveBeenCalledWith(
-      1,
-      expect.objectContaining({ status: "yaxshi", regionNum: 1703, ndviDate: "2025-05-01" }),
-      undefined,
-    );
+    expect(jest.mocked(host.broadcastFilterState)).not.toHaveBeenCalled();
   });
 
-  test("parallel viloyat fetch failure sets empty region ids", async () => {
-    let failRegion: (e: Error) => void = () => undefined;
-    const regionIds = new Promise<string[]>((_r, rej) => { failRegion = rej; });
-    idsMock.mockImplementation((q: IdQuery) => (q.district === undefined ? regionIds : Promise.resolve(["d1"])));
+  test("clearing the district later loads the region list then", async () => {
+    idsMock.mockImplementation(async (q: IdQuery) => (q.district === 17 ? ["d1"] : ["region"]));
     const host = resolveHost({ state: { tuman: "Asaka", ndviDateOptions: ["2025-06-01"] } });
     await resolveVhMapUniqueIds(host);
-    failRegion(new Error("region failed"));
-    await flush();
-    expect(host._vhRegionChartUniqueIds).toEqual([]);
-    expect(jest.mocked(host.broadcastFilterState)).toHaveBeenCalled();
+    host.state = { ...host.state, tuman: "" };
+    await expect(resolveVhMapUniqueIds(host)).resolves.toEqual(["region"]);
+    expect(idsMock.mock.calls.map((c) => c[0].district)).toEqual([17, undefined]);
+    expect(host._vhRegionChartUniqueIds).toEqual(["region"]);
   });
 
   test("Pie gets crop-unscoped ids in a deferred fetch", async () => {

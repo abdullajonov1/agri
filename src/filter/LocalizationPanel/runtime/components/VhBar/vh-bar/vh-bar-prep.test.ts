@@ -287,13 +287,20 @@ describe("vh-bar-prep", () => {
       return host;
     };
 
-    test("queries every status for district and viloyat scope", async () => {
+    test("queries only the selected status for the district scope", async () => {
+      const host = prefetchHost({ vh: "2-Yaxshi", viloyat: "Andijon", tuman: "Asaka" });
+      prefetchVhStatusUniqueIds(host, "2025-06-01");
+      expect(queryIdsMock).toHaveBeenCalledTimes(1);
+      expect(queryIdsMock.mock.calls[0][0]).toMatchObject({ region: 1703, district: 17, ndviStatus: "yaxshi" });
+      await flush();
+      expect(jest.mocked(host.setVhUniqueIdCacheEntry)).toHaveBeenCalledWith("yaxshi|2025-06-01|1703|17|", ["u1"]);
+    });
+
+    test("skips the query when the current scope is cached", () => {
       const host = prefetchHost({ vh: "2-Yaxshi", viloyat: "Andijon", tuman: "Asaka" });
       host._vhUniqueIdCache["yaxshi|2025-06-01|1703|17|"] = ["cached"];
       prefetchVhStatusUniqueIds(host, "2025-06-01");
-      expect(queryIdsMock).toHaveBeenCalledTimes(7);
-      await flush();
-      expect(jest.mocked(host.setVhUniqueIdCacheEntry)).toHaveBeenCalledWith("juda_yaxshi|2025-06-01|1703|17|", ["u1"]);
+      expect(queryIdsMock).not.toHaveBeenCalled();
     });
 
     test("skips without date, VH, region or mount", () => {
@@ -310,7 +317,7 @@ describe("vh-bar-prep", () => {
       queryIdsMock.mockRejectedValue(new Error("x"));
       const host = prefetchHost({ vh: "2-Yaxshi", viloyat: "Andijon" });
       prefetchVhStatusUniqueIds(host, "d");
-      expect(queryIdsMock).toHaveBeenCalledTimes(4);
+      expect(queryIdsMock).toHaveBeenCalledTimes(1);
       await flush();
       expect(jest.mocked(host.setVhUniqueIdCacheEntry)).not.toHaveBeenCalled();
     });
