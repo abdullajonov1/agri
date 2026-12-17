@@ -4,76 +4,9 @@
  */
 import type {
   DashboardPack,
-  DashboardIndicatorPack,
-  DashboardPiePack,
-  DashboardRegionPack,
   DashboardGraffPack,
   DashboardGraffPolygonPack,
 } from "../types/dashboard-pack";
-
-export function matchRegionDashboardPack(
-  pack: DashboardPack,
-  opts: {
-    view: "viloyat" | "tuman";
-    groupField: string;
-    where: string;
-    hasVh: boolean;
-  },
-): DashboardRegionPack | null {
-  // Region is never VH- or crop-scoped — ignore hasVh / statsDeferredToPanels so
-  // hudud bars stay on the shared pack while Pie waits on uniqueids / crop.
-  void opts.hasVh;
-  if (pack.phase !== "ready") return null;
-  if (!pack.region) return null;
-  if (
-    pack.region.view === opts.view &&
-    pack.region.groupField === opts.groupField &&
-    pack.region.where === opts.where
-  ) {
-    return pack.region;
-  }
-  return null;
-}
-
-export function matchPieDashboardPack(
-  pack: DashboardPack,
-  opts: {
-    where: string;
-    hasVh: boolean;
-  },
-): DashboardPiePack | null {
-  if (opts.hasVh) return null;
-  if (pack.phase !== "ready" || pack.statsDeferredToPanels) return null;
-  if (!pack.pie) return null;
-  if (pack.pie.where !== opts.where) return null;
-  // Reject stale packs grouped by turi — pie now aggregates by crop_id.
-  if (String(pack.pie.categoryField || "").toLowerCase() !== "crop_id") {
-    return null;
-  }
-  return pack.pie;
-}
-
-export function matchIndicatorDashboardPack(
-  pack: DashboardPack,
-  opts: {
-    where: string;
-    hasVh: boolean;
-    attributeField?: string;
-  },
-): DashboardIndicatorPack | null {
-  if (opts.hasVh) return null;
-  if (pack.phase !== "ready" || pack.statsDeferredToPanels) return null;
-  if (!pack.indicator) return null;
-  const wantField = String(opts.attributeField || "maydon").toLowerCase();
-  if (
-    pack.indicator.statOperation === "sum" &&
-    pack.indicator.attributeField.toLowerCase() === wantField &&
-    pack.indicator.where === opts.where
-  ) {
-    return pack.indicator;
-  }
-  return null;
-}
 
 export function matchGraffDashboardPack(
   pack: DashboardPack,

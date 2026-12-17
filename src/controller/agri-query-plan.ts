@@ -13,12 +13,8 @@ import type { DashboardFilterSlice } from "../types/dashboard-pack";
 export type DashboardQueryPlan = {
   /** Warm shared layer singletons before stats. */
   warmupLayers: boolean;
-  /** Prefetch Region groupBy into DashboardPack. */
-  prefetchRegion: boolean;
-  /** Prefetch Pie category groupBy into DashboardPack. */
-  prefetchPie: boolean;
-  /** Prefetch default Indicator sum(maydon) into DashboardPack. */
-  prefetchIndicator: boolean;
+  /** Warm the shared Agri_table_data facts (Region/Pie/Indicator read them). */
+  prefetchTableFacts: boolean;
   /**
    * Prefetch Graff regional vegetation timeseries.
    * Allowed with VH (status in scopeKey); never for polygon uniqueid.
@@ -44,9 +40,7 @@ export function buildDashboardQueryPlan(
   if (!hasYil) {
     return {
       warmupLayers: false,
-      prefetchRegion: false,
-      prefetchPie: false,
-      prefetchIndicator: false,
+      prefetchTableFacts: false,
       prefetchGraff: false,
       deferStatsToPanels: false,
     };
@@ -55,9 +49,7 @@ export function buildDashboardQueryPlan(
   if (vhActive) {
     return {
       warmupLayers: true,
-      prefetchRegion: true,
-      prefetchPie: false,
-      prefetchIndicator: false,
+      prefetchTableFacts: true,
       prefetchGraff: true,
       deferStatsToPanels: true,
     };
@@ -65,9 +57,7 @@ export function buildDashboardQueryPlan(
 
   return {
     warmupLayers: true,
-    prefetchRegion: true,
-    prefetchPie: true,
-    prefetchIndicator: true,
+    prefetchTableFacts: true,
     prefetchGraff: true,
     deferStatsToPanels: false,
   };

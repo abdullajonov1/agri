@@ -2,18 +2,16 @@
  * Dashboard controller — central brain for Agro_widgetV5 shared stats.
  *
  * Flow:
- *   master filter → query plan → warmup layers → (if planned) prefetch Region + Pie + Indicator + Graff
+ *   master filter → query plan → warmup layers → (if planned) prefetch table facts + Graff
  *   → publish DashboardPack for panels to consume.
  *
- * VH: Region/Pie/Indicator stay deferred (statsDeferredToPanels); Graff regional
+ * VH: Pie/Indicator stay deferred (statsDeferredToPanels); Graff regional
  * may still be packed with vh/ndviStatus in scopeKey.
  * Polygon series/TIFF stay panel-owned (controller leaves graffPolygon null).
  */
 import { getAgriDashboardBootstrap } from "../data/agri-bootstrap";
 import type { MasterFilterSnapshot } from "../data/agri-filter-store";
-import { queryRegionAggregateRows } from "../data/agri-region-stats";
-import { queryPieAggregateRows } from "../data/agri-pie-stats";
-import { queryIndicatorSumMaydon } from "../data/agri-indicator-stats";
+import { getTableFacts, resolveTableScope } from "../data/agri-table-facts";
 import {
   buildGraffRegionalScopeKey,
   buildTuriToCropIdMap,
@@ -23,15 +21,9 @@ import {
   resolveGraffDistrictNumber,
 } from "../data/agri-graff-stats";
 import { extractGraffYearToken } from "../data/agri-graff-date";
-import { findAreaFieldByPreferredNames } from "../data/agri-area-field";
 import { makeRegionDistrictKey } from "../filter/localization/geo-keys";
-import { emptyDashboardPack, type DashboardFilterSlice, type DashboardGraffPack, type DashboardIndicatorPack, type DashboardPiePack, type DashboardRegionPack } from "../types/dashboard-pack";
+import { emptyDashboardPack, type DashboardFilterSlice, type DashboardGraffPack } from "../types/dashboard-pack";
 import { patchDashboardPack, setDashboardPack, getDashboardPack, getPersistedDashboardPack } from "../store/agri-dashboard-store";
-import {
-  buildIndicatorStatsWhere,
-  buildPieStatsWhere,
-  buildRegionAggregatesWhere,
-} from "./agri-where-builder";
 import { buildDashboardQueryPlan } from "./agri-query-plan";
 import { getAgriTableDataLayer } from "../gis/agri-table-data-source";
 import { getAgriVegetationIndicesLayer } from "../gis/agri-vegetation-data-source";
@@ -97,97 +89,13 @@ export function buildDashboardPackKey(filter: DashboardFilterSlice): string {
   });
 }
 
-function findAreaField(layer: __esri.FeatureLayer): string | null {
-  return findAreaFieldByPreferredNames(layer);
-}
-
-async function prefetchRegionPack(
-  filter: DashboardFilterSlice,
-  layer: __esri.FeatureLayer,
-): Promise<DashboardRegionPack | null> {
-  const effectiveViloyat = filter.lockedViloyat || filter.viloyat || "";
-  const view: "viloyat" | "tuman" = effectiveViloyat ? "tuman" : "viloyat";
-  const groupField = view === "viloyat" ? "viloyat" : "tuman";
-  const codeField = view === "viloyat" ? "region" : "district";
-  const where = buildRegionAggregatesWhere({
-    ...filter,
-    view,
-    drillViloyat: effectiveViloyat,
+/** One shared Agri_table_data statistics query; Region/Pie/Indicator read it. */
+async function prefetchTableFacts(filter: DashboardFilterSlice): Promise<void> {
+  const scope = await resolveTableScope(filter);
+  if (!scope) return;
+  await getTableFacts(scope.year, scope.region, {
+    lockedViloyat: filter.lockedViloyat,
   });
-  if (!where || where === "1=0") {
-    return { view, groupField, where: where || "1=0", rows: [], totalArea: 0 };
-  }
-
-  const areaField = findAreaField(layer);
-  const { rows, totalArea } = await queryRegionAggregateRows({
-    layer,
-    where,
-    groupField,
-    codeField,
-    areaField,
-    objectIdField: layer.objectIdField || "OBJECTID",
-  });
-
-  return { view, groupField, where, rows, totalArea };
-}
-
-async function prefetchPiePack(
-  filter: DashboardFilterSlice,
-  layer: __esri.FeatureLayer,
-): Promise<DashboardPiePack | null> {
-  const scopeViloyat = String(
-    filter.viloyat || filter.lockedViloyat || "",
-  ).trim();
-  const where = buildPieStatsWhere(filter, {
-    includeCategory: false,
-    includeViloyat: !!scopeViloyat,
-  });
-  // Group by crop_id (stable); labels resolved via turi mapping in PiePanel.
-  const categoryField = "crop_id";
-  const areaField = findAreaField(layer);
-
-  const { rows, totalValue } = await queryPieAggregateRows({
-    layer,
-    where: where || "1=1",
-    categoryField,
-    areaField,
-    objectIdField: layer.objectIdField || "OBJECTID",
-  });
-
-  return { where: where || "1=1", categoryField, rows, totalValue };
-}
-
-/**
- * Default Indicator card: sum(maydon) with excludeZero — matches dashboard config.
- */
-async function prefetchIndicatorPack(
-  filter: DashboardFilterSlice,
-  layer: __esri.FeatureLayer,
-): Promise<DashboardIndicatorPack | null> {
-  const attributeField = "maydon";
-  const where = buildIndicatorStatsWhere(
-    {
-      yil: filter.yil,
-      viloyat: filter.viloyat,
-      tuman: filter.tuman,
-      turi: filter.turi,
-      turlar: filter.turlar,
-      lockedViloyat: filter.lockedViloyat,
-    },
-    { includeViloyat: true, excludeZeroField: attributeField },
-  );
-
-  const value = await queryIndicatorSumMaydon({
-    layer,
-    where: where || "1=1",
-  });
-
-  return {
-    where: where || "1=1",
-    statOperation: "sum",
-    attributeField,
-    value,
-  };
 }
 
 /**
@@ -303,9 +211,6 @@ async function runController(
       phase: plan.warmupLayers ? "warming" : "ready",
       key,
       filter,
-      region: null,
-      pie: null,
-      indicator: null,
       graff: null,
       graffPolygon: null,
       statsDeferredToPanels: plan.deferStatsToPanels,
@@ -323,19 +228,13 @@ async function runController(
   }
 
   const anyPrefetch =
-    plan.prefetchRegion ||
-    plan.prefetchPie ||
-    plan.prefetchIndicator ||
-    plan.prefetchGraff;
+    plan.prefetchTableFacts || plan.prefetchGraff;
 
   if (!anyPrefetch) {
     patchDashboardPack({
       phase: "ready",
       key,
       filter,
-      region: null,
-      pie: null,
-      indicator: null,
       graff: null,
       graffPolygon: null,
       statsDeferredToPanels: plan.deferStatsToPanels,
@@ -356,21 +255,9 @@ async function runController(
     }
     if (gen !== generation) return;
 
-    const [region, pie, indicator, graff] = await Promise.all([
-      plan.prefetchRegion
-        ? prefetchRegionPack(filter, layer as __esri.FeatureLayer).catch(
-            (): null => null,
-          )
-        : Promise.resolve(null),
-      plan.prefetchPie
-        ? prefetchPiePack(filter, layer as __esri.FeatureLayer).catch(
-            (): null => null,
-          )
-        : Promise.resolve(null),
-      plan.prefetchIndicator
-        ? prefetchIndicatorPack(filter, layer as __esri.FeatureLayer).catch(
-            (): null => null,
-          )
+    const [, graff] = await Promise.all([
+      plan.prefetchTableFacts
+        ? prefetchTableFacts(filter).catch((): null => null)
         : Promise.resolve(null),
       plan.prefetchGraff
         ? prefetchGraffPack(filter).catch((): null => null)
@@ -382,13 +269,8 @@ async function runController(
       phase: "ready",
       key,
       filter,
-      region,
-      pie,
-      indicator,
       graff,
       graffPolygon: null,
-      // Keep true under VH so Pie/Indicator refuse empty packed slices.
-      // Region still packs (ignores VH) and matchRegion ignores this flag.
       statsDeferredToPanels: plan.deferStatsToPanels,
       error: null,
     });
@@ -398,9 +280,6 @@ async function runController(
       phase: "error",
       key,
       filter,
-      region: null,
-      pie: null,
-      indicator: null,
       graff: null,
       graffPolygon: null,
       statsDeferredToPanels: true,
@@ -464,9 +343,6 @@ export function scheduleDashboardController(
         phase: "warming",
         key,
         filter,
-        region: null,
-        pie: null,
-        indicator: null,
         graff: null,
         graffPolygon: null,
         statsDeferredToPanels: false,

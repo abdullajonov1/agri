@@ -4,8 +4,6 @@
  */
 import type {
   DashboardPieRow,
-  DashboardRegionPack,
-  DashboardRegionRow,
 } from "../types/dashboard-pack";
 
 export type RegionAggregateView = {
@@ -33,16 +31,6 @@ export function resolveRegionAggregateView(opts: {
   const groupField = effectiveView === "viloyat" ? "viloyat" : "tuman";
   const codeField = effectiveView === "viloyat" ? "region" : "district";
   return { effectiveViloyat, effectiveView, groupField, codeField };
-}
-
-export function mapRegionPackRows(
-  pack: DashboardRegionPack,
-): DashboardRegionRow[] {
-  return pack.rows.map((r) => ({
-    name: r.name,
-    maydon: r.maydon,
-    percentage: r.percentage,
-  }));
 }
 
 /**

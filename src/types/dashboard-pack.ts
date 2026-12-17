@@ -29,31 +29,8 @@ export type DashboardRegionRow = {
   percentage?: number;
 };
 
-export type DashboardRegionPack = {
-  view: "viloyat" | "tuman";
-  groupField: string;
-  where: string;
-  rows: DashboardRegionRow[];
-  totalArea: number;
-};
-
 export type DashboardPieRow = {
   key: string;
-  value: number;
-};
-
-export type DashboardPiePack = {
-  where: string;
-  categoryField: string;
-  rows: DashboardPieRow[];
-  totalValue: number;
-};
-
-/** Default dashboard indicator: sum(maydon) on Agri_table_data (no VH). */
-export type DashboardIndicatorPack = {
-  where: string;
-  statOperation: "sum";
-  attributeField: string;
   value: number;
 };
 
@@ -95,9 +72,6 @@ export type DashboardPack = {
   filter: DashboardFilterSlice;
   updatedAt: number;
   error?: string | null;
-  region: DashboardRegionPack | null;
-  pie: DashboardPiePack | null;
-  indicator: DashboardIndicatorPack | null;
   graff: DashboardGraffPack | null;
   graffPolygon: DashboardGraffPolygonPack | null;
   /**
@@ -125,9 +99,6 @@ export function emptyDashboardPack(
     },
     updatedAt: Date.now(),
     error: null,
-    region: null,
-    pie: null,
-    indicator: null,
     graff: null,
     graffPolygon: null,
     statsDeferredToPanels: false,
