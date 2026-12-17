@@ -6,7 +6,6 @@ import {
   canConsumeGraffPolygonDashboardPack,
   canConsumeIndicatorDashboardPack,
   formatIndicatorStatValue,
-  mapRegionPackRows,
   resolveRegionAggregateView,
   syncPieSelectionAgainstCategories,
 } from "./agri-dashboard-pack-apply";
@@ -43,17 +42,6 @@ describe("resolveRegionAggregateView", () => {
 });
 
 describe("region rows", () => {
-  test("mapRegionPackRows copies name/maydon/percentage only", () => {
-    const rows = mapRegionPackRows({
-      view: "viloyat",
-      groupField: "viloyat",
-      where: "",
-      totalArea: 3,
-      rows: [{ name: "A", maydon: 3, percentage: 100 }],
-    });
-    expect(rows).toEqual([{ name: "A", maydon: 3, percentage: 100 }]);
-  });
-
   test("pack total keeps existing percentages and fills missing ones", () => {
     const { totalArea, withPct } = applyRegionRowPercentages(
       [

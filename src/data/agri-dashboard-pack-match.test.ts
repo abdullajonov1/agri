@@ -1,20 +1,12 @@
 import {
   matchGraffDashboardPack,
   matchGraffPolygonDashboardPack,
-  matchIndicatorDashboardPack,
-  matchPieDashboardPack,
-  matchRegionDashboardPack,
 } from "./agri-dashboard-pack-match";
 import { emptyDashboardPack, type DashboardPack } from "../types/dashboard-pack";
-
-const W = "yil = 2024";
 
 function readyPack(partial: Partial<DashboardPack> = {}): DashboardPack {
   return emptyDashboardPack({
     phase: "ready",
-    region: { view: "viloyat", groupField: "viloyat", where: W, rows: [], totalArea: 0 },
-    pie: { where: W, categoryField: "CROP_ID", rows: [], totalValue: 0 },
-    indicator: { where: W, statOperation: "sum", attributeField: "MAYDON", value: 5 },
     graff: {
       scopeKey: "k1",
       region: 1,
@@ -28,60 +20,6 @@ function readyPack(partial: Partial<DashboardPack> = {}): DashboardPack {
     ...partial,
   });
 }
-
-describe("matchRegionDashboardPack", () => {
-  const opts = { view: "viloyat" as const, groupField: "viloyat", where: W, hasVh: true };
-
-  test("matches regardless of VH", () => {
-    expect(matchRegionDashboardPack(readyPack(), opts)).not.toBeNull();
-  });
-
-  test("rejects non-ready, missing, or mismatched packs", () => {
-    expect(matchRegionDashboardPack(readyPack({ phase: "loading-stats" }), opts)).toBeNull();
-    expect(matchRegionDashboardPack(readyPack({ region: null }), opts)).toBeNull();
-    expect(matchRegionDashboardPack(readyPack(), { ...opts, view: "tuman" })).toBeNull();
-    expect(matchRegionDashboardPack(readyPack(), { ...opts, groupField: "tuman" })).toBeNull();
-    expect(matchRegionDashboardPack(readyPack(), { ...opts, where: "1=1" })).toBeNull();
-  });
-});
-
-describe("matchPieDashboardPack", () => {
-  const ok = { where: W, hasVh: false };
-
-  test("matches crop_id grouped pack (case-insensitive)", () => {
-    expect(matchPieDashboardPack(readyPack(), ok)).not.toBeNull();
-  });
-
-  test("rejects VH, deferred, non-ready, missing, where mismatch", () => {
-    expect(matchPieDashboardPack(readyPack(), { ...ok, hasVh: true })).toBeNull();
-    expect(matchPieDashboardPack(readyPack({ statsDeferredToPanels: true }), ok)).toBeNull();
-    expect(matchPieDashboardPack(readyPack({ phase: "warming" }), ok)).toBeNull();
-    expect(matchPieDashboardPack(readyPack({ pie: null }), ok)).toBeNull();
-    expect(matchPieDashboardPack(readyPack(), { ...ok, where: "x" })).toBeNull();
-  });
-
-  test("rejects stale packs grouped by legacy turi field", () => {
-    const pack = readyPack({ pie: { where: W, categoryField: "turi", rows: [], totalValue: 0 } });
-    expect(matchPieDashboardPack(pack, ok)).toBeNull();
-  });
-});
-
-describe("matchIndicatorDashboardPack", () => {
-  const ok = { where: W, hasVh: false };
-
-  test("defaults attribute field to maydon (case-insensitive)", () => {
-    expect(matchIndicatorDashboardPack(readyPack(), ok)?.value).toBe(5);
-  });
-
-  test("rejects other fields, VH, deferred, where mismatch, missing, error phase", () => {
-    expect(matchIndicatorDashboardPack(readyPack(), { ...ok, attributeField: "area" })).toBeNull();
-    expect(matchIndicatorDashboardPack(readyPack(), { ...ok, hasVh: true })).toBeNull();
-    expect(matchIndicatorDashboardPack(readyPack({ statsDeferredToPanels: true }), ok)).toBeNull();
-    expect(matchIndicatorDashboardPack(readyPack(), { ...ok, where: "x" })).toBeNull();
-    expect(matchIndicatorDashboardPack(readyPack({ indicator: null }), ok)).toBeNull();
-    expect(matchIndicatorDashboardPack(readyPack({ phase: "error" }), ok)).toBeNull();
-  });
-});
 
 describe("matchGraffDashboardPack", () => {
   test("matches by scopeKey even with VH", () => {

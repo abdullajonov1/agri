@@ -17,9 +17,7 @@ describe("buildDashboardQueryPlan", () => {
   test("does nothing without a year", () => {
     expect(buildDashboardQueryPlan(slice({ yil: "  " }))).toEqual({
       warmupLayers: false,
-      prefetchRegion: false,
-      prefetchPie: false,
-      prefetchIndicator: false,
+      prefetchTableFacts: false,
       prefetchGraff: false,
       deferStatsToPanels: false,
     });
@@ -28,9 +26,7 @@ describe("buildDashboardQueryPlan", () => {
   test("prefetches every slice for a plain year filter", () => {
     expect(buildDashboardQueryPlan(slice())).toEqual({
       warmupLayers: true,
-      prefetchRegion: true,
-      prefetchPie: true,
-      prefetchIndicator: true,
+      prefetchTableFacts: true,
       prefetchGraff: true,
       deferStatsToPanels: false,
     });
@@ -39,11 +35,9 @@ describe("buildDashboardQueryPlan", () => {
   test.each([
     ["an active VH status", { vh: "yaxshi" }],
     ["filterPieByVh", { filterPieByVh: true }],
-  ])("defers Pie/Indicator to panels under %s", (_label, overrides) => {
+  ])("defers VH-scoped stats to panels but keeps table facts under %s", (_label, overrides) => {
     const plan = buildDashboardQueryPlan(slice(overrides));
-    expect(plan.prefetchPie).toBe(false);
-    expect(plan.prefetchIndicator).toBe(false);
-    expect(plan.prefetchRegion).toBe(true);
+    expect(plan.prefetchTableFacts).toBe(true);
     expect(plan.prefetchGraff).toBe(true);
     expect(plan.deferStatsToPanels).toBe(true);
   });

@@ -67,6 +67,17 @@ describe("agri-dashboard-store", () => {
     expect(getPersistedDashboardPack("poly")?.graffPolygon).toBeNull();
   });
 
+  test("an older persisted pack with legacy region/pie/indicator slots still loads", () => {
+    const legacy = {
+      ...readyPack("legacy"),
+      region: { view: "viloyat", groupField: "viloyat", where: "1=1", rows: [], totalArea: 0 },
+      pie: { where: "1=1", categoryField: "crop_id", rows: [], totalValue: 0 },
+      indicator: { where: "1=1", statOperation: "sum", attributeField: "maydon", value: 1 },
+    };
+    setDashboardPack(legacy as unknown as DashboardPack);
+    expect(getPersistedDashboardPack("legacy")?.key).toBe("legacy");
+  });
+
   test("patch merges into the current pack and notifies listeners", () => {
     const listener = jest.fn();
     const unsubscribe = subscribeDashboardPack(listener);
