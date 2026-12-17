@@ -290,6 +290,33 @@ describe("outline query cache", () => {
     expect(second.featureCount).toBe(1);
   });
 
+  test("extent-only lookup reuses the loaded outline features without queryExtent", async () => {
+    const { layer, queryExtent } = fakeQueryLayer(
+      [{ features: [feat({ OID: 1 }, ext(0, 2)), feat({ OID: 2 }, null), feat({ OID: 3 }, ext(5, 9))] }],
+      { extent: ext(100, 200) },
+    );
+    await run(layer, "soato = 1");
+    const extent = await queryLayerExtentOnly(layer, "soato = 1");
+    expect(extent).toMatchObject({ xmin: 0, xmax: 9 });
+    expect(queryExtent).not.toHaveBeenCalled();
+  });
+
+  test("extent-only lookup waits for an outline still in flight", async () => {
+    const { layer, queryExtent } = fakeQueryLayer([{ features: [feat({ OID: 1 }, ext(1, 4))] }]);
+    const drawing = run(layer, "soato = 1");
+    const extent = await queryLayerExtentOnly(layer, "soato = 1");
+    await drawing;
+    expect(extent).toMatchObject({ xmin: 1, xmax: 4 });
+    expect(queryExtent).not.toHaveBeenCalled();
+  });
+
+  test("extent-only lookup queries when the outline has no usable extent", async () => {
+    const { layer, queryExtent } = fakeQueryLayer([{ features: [feat({ OID: 1 }, null)] }], { extent: ext(7, 8) });
+    await run(layer, "soato = 1");
+    expect(await queryLayerExtentOnly(layer, "soato = 1")).toMatchObject({ xmin: 7, xmax: 8 });
+    expect(queryExtent).toHaveBeenCalledTimes(1);
+  });
+
   test("extent-only lookups are cached per where", async () => {
     const { layer, queryExtent } = fakeQueryLayer([], { extent: ext(1, 2) });
     await queryLayerExtentOnly(layer, "a=1");

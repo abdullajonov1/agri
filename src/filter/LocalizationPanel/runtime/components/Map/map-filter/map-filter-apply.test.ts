@@ -54,6 +54,7 @@ import * as admin from "../../../../../../gis/agri-admin-boundary-layer";
 import * as fld from "../../../../../../gis/feature-layer-data";
 import { isShownRegionYearLayerOpaque } from "../../../../../localization/map-filter-apply";
 import { makeFakeHost, type FakeHost, type FakeHostInit } from "../../__test-utils__/fake-host";
+import { holdRegionYearParentsHidden } from "../region-year-layers";
 import { applyMapFiltersOptimized } from "./map-filter-apply";
 
 const m = (fn: unknown): jest.Mock => fn as jest.Mock;
@@ -378,6 +379,105 @@ describe("applyMapFiltersOptimized navigation", () => {
     expect(view.goTo).toHaveBeenCalledTimes(1);
   });
 
+  describe("boundary extent first, field extent only as fallback", () => {
+    const regionSetup = (): Setup & { fieldQuery: jest.Mock } => {
+      const fieldQuery = jest.fn(() => Promise.resolve({ extent: extent() }));
+      m(target.preferShownRegionYearExtent).mockReturnValue(true);
+      m(shown.collectShownRegionYearQueryTargets).mockReturnValue([{}]);
+      m(shown.readQueryableDefinitionExpression).mockReturnValue("w=1");
+      m(fld.getDetachedQueryLayerFor).mockResolvedValue({ createQuery: () => ({}), queryExtent: fieldQuery });
+      const s = setup({
+        state: { tuman: "" },
+        _lastShownRegionYearLayers: [{ layer: {} } as never],
+        getAdminBoundarySelection: jest.fn(() => ({ viloyat: "V", tuman: "" })),
+        getEffectiveViloyat: () => "V",
+      });
+      return { ...s, fieldQuery };
+    };
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("region zoom with a loaded outline sends no field extent query", async () => {
+      const adminExt = extent();
+      m(admin.queryAgriAdminBoundaryExtentOnly).mockResolvedValue({ extent: adminExt, level: "region" });
+      const { host, view, fieldQuery } = regionSetup();
+      await applyMapFiltersOptimized(host, { mode: "selection", reason: "region" });
+      expect(fieldQuery).not.toHaveBeenCalled();
+      expect(target.raceRegionExtentPick).not.toHaveBeenCalled();
+      expect(adminExt.expand).toHaveBeenCalledWith(1.5);
+      expect(view.goTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("region zoom uses the field extent when the boundary has no extent", async () => {
+      const fieldExt = extent();
+      m(target.raceRegionExtentPick).mockResolvedValue({ source: "field", extent: fieldExt });
+      const { host, view, fieldQuery } = regionSetup();
+      await applyMapFiltersOptimized(host, { mode: "selection", reason: "region" });
+      expect(fieldQuery).toHaveBeenCalledTimes(1);
+      expect(view.goTo).toHaveBeenCalledWith(fieldExt, expect.anything());
+    });
+
+    it("region zoom starts the field query only after the boundary limit", async () => {
+      jest.useFakeTimers();
+      const fieldExt = extent();
+      m(target.raceRegionExtentPick).mockResolvedValue({ source: "field", extent: fieldExt });
+      m(admin.queryAgriAdminBoundaryExtentOnly).mockReturnValue(new Promise(() => undefined));
+      const { host, view, fieldQuery } = regionSetup();
+      const done = applyMapFiltersOptimized(host, { mode: "selection", reason: "region" });
+      await jest.advanceTimersByTimeAsync(2400);
+      expect(fieldQuery).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(200);
+      await done;
+      expect(fieldQuery).toHaveBeenCalledTimes(1);
+      expect(view.goTo).toHaveBeenCalledWith(fieldExt, expect.anything());
+    });
+
+    it("region zoom ignores a selection that went stale while waiting", async () => {
+      const adminExt = extent();
+      m(admin.queryAgriAdminBoundaryExtentOnly).mockImplementation(() => {
+        return Promise.resolve({ extent: adminExt, level: "region" });
+      });
+      const { host, view, fieldQuery } = regionSetup();
+      const done = applyMapFiltersOptimized(host, { mode: "selection", reason: "region" });
+      host._zoomRequestId += 1;
+      await done;
+      expect(fieldQuery).not.toHaveBeenCalled();
+      expect(view.goTo).not.toHaveBeenCalled();
+    });
+
+    it("district zoom with a loaded outline sends no field extent query", async () => {
+      const adminExt = extent();
+      m(target.isDistrictZoomPath).mockReturnValue(true);
+      m(admin.queryAgriAdminBoundaryExtentOnly).mockResolvedValue({ extent: adminExt, level: "district" });
+      const { host, view, fieldQuery } = regionSetup();
+      host.state.tuman = "T";
+      await applyMapFiltersOptimized(host, { mode: "selection", reason: "district" });
+      expect(fieldQuery).not.toHaveBeenCalled();
+      expect(view.goTo).toHaveBeenCalledWith(adminExt, expect.objectContaining({ duration: 700 }));
+    });
+
+    it("district zoom uses the field extent when the boundary is slower than the limit", async () => {
+      jest.useFakeTimers();
+      const field = extent();
+      m(target.isDistrictZoomPath).mockReturnValue(true);
+      m(shown.unionMapExtents).mockReturnValue(field);
+      m(admin.queryAgriAdminBoundaryExtentOnly).mockReturnValue(new Promise(() => undefined));
+      const { host, view, fieldQuery } = regionSetup();
+      host.state.tuman = "T";
+      const done = applyMapFiltersOptimized(host, { mode: "selection", reason: "district" });
+      await jest.advanceTimersByTimeAsync(2400);
+      expect(fieldQuery).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(200);
+      expect(fieldQuery).toHaveBeenCalledTimes(1);
+      expect(host.zoomToSelectedDistrict).toHaveBeenCalled();
+      await done;
+      expect(field.expand).toHaveBeenCalledWith(1.2);
+      expect(view.goTo).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("stops a running animation before goTo and swallows AbortError", async () => {
     const ext = extent();
     m(target.preferShownRegionYearExtent).mockReturnValue(true);
@@ -461,5 +561,87 @@ describe("applyMapFiltersOptimized navigation", () => {
     const { host } = setup({ _homeExtent: asExt(homeExt), getAdminBoundarySelection: jest.fn(() => sel), getEffectiveViloyat: () => "" });
     await applyMapFiltersOptimized(host, { mode: "selection", reason: "crop" });
     expect(admin.syncAgriAdminBoundaries).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("applyMapFiltersOptimized parent visibility around a zoom", () => {
+  interface Recorded { visible: boolean; writes: boolean[]; type: string }
+  const makeParent = (): Recorded => {
+    const rec = { visible: true, writes: [] as boolean[], type: "map-image" };
+    return new Proxy(rec, {
+      set(target, key, value: boolean) {
+        if (key === "visible") target.writes.push(value);
+        (target as Record<string | symbol, unknown>)[key] = value;
+        return true;
+      },
+    });
+  };
+  const withParent = (parent: Recorded, view: FakeView = makeView()): Setup => {
+    const s = setup({ _lastShownRegionYearLayers: [{ layer: { type: "sublayer", parent } } as never] }, view);
+    s.host.applyFiltersPersistent = jest.fn(() => {
+      holdRegionYearParentsHidden(s.host);
+      return Promise.resolve();
+    });
+    return s;
+  };
+  const home = extent();
+
+  beforeEach(() => {
+    m(policy.isGeographyZoomReason).mockReturnValue(true);
+    m(target.pickHomeExtentCandidate).mockReturnValue(home);
+  });
+
+  it("region selection hides the parent, zooms, then shows it exactly once", async () => {
+    const parent = makeParent();
+    const { host, view } = withParent(parent);
+    let visibleAtGoTo: boolean | null = null;
+    view.goTo.mockImplementation(() => {
+      visibleAtGoTo = parent.visible;
+      return Promise.resolve();
+    });
+    await applyMapFiltersOptimized(host, { mode: "home", reason: "region" });
+    expect(visibleAtGoTo).toBe(false);
+    expect(parent.writes).toEqual([false, true]);
+  });
+
+  it("restores visibility when goTo is rejected", async () => {
+    const parent = makeParent();
+    const { host, view } = withParent(parent);
+    view.goTo.mockRejectedValue(new Error("boom"));
+    await applyMapFiltersOptimized(host, { mode: "home", reason: "region" });
+    expect(parent.visible).toBe(true);
+  });
+
+  it("restores visibility when no zoom target is found", async () => {
+    m(target.pickHomeExtentCandidate).mockReturnValue(null);
+    const parent = makeParent();
+    const { host, view } = withParent(parent);
+    await applyMapFiltersOptimized(host, { mode: "home", reason: "region" });
+    expect(view.goTo).not.toHaveBeenCalled();
+    expect(parent.visible).toBe(true);
+  });
+
+  it("a second selection during a zoom leaves the parent visible", async () => {
+    const parent = makeParent();
+    const { host, view } = withParent(parent);
+    let releaseFirst: () => void = () => undefined;
+    view.goTo.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseFirst = resolve; }));
+    const first = applyMapFiltersOptimized(host, { mode: "home", reason: "region" });
+    await flush();
+    const second = applyMapFiltersOptimized(host, { mode: "home", reason: "district" });
+    await second;
+    expect(parent.visible).toBe(true);
+    releaseFirst();
+    await first;
+    expect(parent.visible).toBe(true);
+  });
+
+  it("never touches visibility for a selection without a zoom", async () => {
+    m(policy.isGeographyZoomReason).mockReturnValue(false);
+    m(policy.shouldNavigateMapZoom).mockReturnValue(false);
+    const parent = makeParent();
+    const { host } = withParent(parent);
+    await applyMapFiltersOptimized(host, { mode: "none", reason: "crop" });
+    expect(parent.writes).toEqual([]);
   });
 });
