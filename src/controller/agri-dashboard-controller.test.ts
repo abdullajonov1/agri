@@ -14,6 +14,8 @@ jest.mock("../data/agri-stats-store", () => ({
 }));
 jest.mock("../gis/agri-table-data-source", () => ({
   getAgriTableDataLayer: (): Promise<unknown> => tableLayerMock(),
+  // National rows unavailable: table facts use their own grouped query.
+  queryAgriRepublicRows: (): Promise<null> => Promise.resolve(null),
 }));
 jest.mock("../gis/agri-vegetation-data-source", () => ({
   getAgriVegetationIndicesLayer: (): Promise<unknown> => vegLayerMock(),

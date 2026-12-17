@@ -1,5 +1,7 @@
 const queryMock = jest.fn();
 let accessWhere = "1=1";
+let republic: Array<Record<string, unknown>> | null = null;
+const republicMock = jest.fn(() => Promise.resolve(republic));
 
 jest.mock("./agri-query-gateway", () => ({
   dedupedQueryFeatures: (layer: unknown, spec: Record<string, unknown>): Promise<unknown> =>
@@ -10,6 +12,7 @@ jest.mock("../shared/agri-access-config", () => ({
   combineAccessWhere: jest.fn((where: string): string => `(${accessWhere}) AND (${where})`),
 }));
 jest.mock("../gis/agri-table-data-source", () => ({
+  queryAgriRepublicRows: () => republicMock(),
   getAgriTableDataLayer: jest.fn(() =>
     Promise.resolve({
       layer: { url: "https://example.test/Table/0", objectIdField: "OBJECTID", fields: [] },
@@ -46,6 +49,8 @@ function setResult(rows: Array<Record<string, unknown>>): void {
 beforeEach(() => {
   queryMock.mockReset();
   accessWhere = "1=1";
+  republic = null;
+  republicMock.mockClear();
   localStorage.clear();
   clearAgriStatsStoreCache();
   resetStatsQueryScheduler();
@@ -120,6 +125,35 @@ describe("getTableFacts", () => {
     const spec = queryMock.mock.calls[0][1] as Record<string, unknown>;
     expect(spec.where).toBe("yil = '2026'");
     expect(spec.groupByFieldsForStatistics).toEqual(["region", "viloyat", "crop_id"]);
+  });
+
+  test("national facts come from the catalog rows with no query", async () => {
+    republic = [
+      { year: "2026", region: 1727, viloyat: "Toshkent", cropId: "3", ha: 10, yieldSum: 100, yieldCount: 4, count: 4 },
+      { year: "2026", region: 1727, viloyat: "Toshkent", cropId: "3", ha: 5, yieldSum: 20, yieldCount: 1, count: 2 },
+      { year: "2025", region: 1727, viloyat: "Toshkent", cropId: "3", ha: 99, yieldSum: 1, yieldCount: 1, count: 1 },
+    ];
+    expect(await getTableFacts("2026", null)).toEqual([
+      { region: 1727, viloyat: "Toshkent", district: null, tuman: "", cropId: "3", ha: 15, yieldSum: 120, yieldCount: 5, count: 6 },
+    ]);
+    expect((await getTableFacts("2025", null))[0].ha).toBe(99);
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  test("falls back to the query when the catalog has nothing for the year or is unavailable", async () => {
+    republic = [{ year: "2025", region: 1, viloyat: "A", cropId: "3", ha: 1, yieldSum: 1, yieldCount: 1, count: 1 }];
+    await getTableFacts("2026", null);
+    republic = null;
+    await getTableFacts("2024", null);
+    expect(queryMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("restricted access keeps the separate query", async () => {
+    accessWhere = "viloyat = 'Toshkent'";
+    republic = [{ year: "2026", region: 1, viloyat: "A", cropId: "3", ha: 1, yieldSum: 1, yieldCount: 1, count: 1 }];
+    await getTableFacts("2026", null);
+    expect(queryMock).toHaveBeenCalledTimes(1);
+    expect(republicMock).not.toHaveBeenCalled();
   });
 
   test("ANDs the access rule unless locked", async () => {

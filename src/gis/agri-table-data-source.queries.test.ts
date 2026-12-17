@@ -262,7 +262,7 @@ describe("mapping queries", () => {
     expect(await loadFresh().queryAgriTuriCropMappings()).toEqual([{ turi: "Paxta", cropId: "2" }]);
   });
 
-  test("crops and years share one query, and none runs after a reload", async () => {
+  test("crops and years share one query, and none runs after a reload (legacy rows)", async () => {
     localStorage.clear();
     const layer = useLayer([[
       { yil: "2026", turi: "Paxta", crop_id: 2 },
