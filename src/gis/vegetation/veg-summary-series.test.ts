@@ -21,6 +21,7 @@ import {
   queryIndexSummaryTimeseries,
   translateAccessWhereForSummary,
   vegetationSummaryDatesCache,
+  vegetationSummaryScopeCache,
   vegetationSummaryTimeseriesCache,
 } from "./veg-summary-series";
 
@@ -32,6 +33,7 @@ beforeEach(() => {
   getAccessWhereMock.mockReturnValue("1=1");
   vegetationSummaryTimeseriesCache.clear();
   vegetationSummaryDatesCache.clear();
+  vegetationSummaryScopeCache.clear();
   localStorage.clear();
   clearAgriPersistentCache();
 });
@@ -160,23 +162,15 @@ describe("queryIndexSummaryAvailableDates", () => {
   const DAY1 = Date.UTC(2025, 3, 1);
   const DAY2 = Date.UTC(2025, 3, 11);
   const queryOf = (): Record<string, string> => esriRequestMock.mock.calls[0][1].query;
-  test("region and district where, request shape", async () => {
+  test("no region keeps the dates-only count query", async () => {
     esriRequestMock.mockResolvedValue({ data: { features: [{ attributes: { raster_date: DAY1 } }] } });
-    await queryIndexSummaryAvailableDates({ region: 3, district: 12 });
+    await queryIndexSummaryAvailableDates({});
     const q = queryOf();
-    expect(q.where).toBe("region_id='3' AND district_id='12' AND valid_fields > 0");
+    expect(q.where).toBe("valid_fields > 0");
     expect(q.groupByFieldsForStatistics).toBe("raster_date");
     expect(q.orderByFields).toBe("raster_date ASC");
     expect(JSON.parse(q.outStatistics)[0].statisticType).toBe("count");
     expect(esriRequestMock.mock.calls[0][0]).toMatch(/\/query$/);
-  });
-  test("region only and no scope", async () => {
-    esriRequestMock.mockResolvedValue({ data: { features: [{ attributes: { raster_date: DAY1 } }] } });
-    await queryIndexSummaryAvailableDates({ region: 3 });
-    expect(queryOf().where).toBe("region_id='3' AND valid_fields > 0");
-    esriRequestMock.mockClear();
-    await queryIndexSummaryAvailableDates({});
-    expect(queryOf().where).toBe("valid_fields > 0");
   });
   test("district only", async () => {
     esriRequestMock.mockResolvedValue({ data: { features: [{ attributes: { raster_date: DAY1 } }] } });
@@ -187,7 +181,7 @@ describe("queryIndexSummaryAvailableDates", () => {
     esriRequestMock.mockResolvedValue({
       data: { features: [DAY2, DAY1, DAY2].map((raster_date) => ({ attributes: { raster_date } })) },
     });
-    expect(await queryIndexSummaryAvailableDates({ region: 3 })).toEqual(["2025-04-01", "2025-04-11"]);
+    expect(await queryIndexSummaryAvailableDates({ district: 3 })).toEqual(["2025-04-01", "2025-04-11"]);
   });
   test("combines translated access", async () => {
     getAccessWhereMock.mockReturnValue("region='1'");
@@ -197,13 +191,13 @@ describe("queryIndexSummaryAvailableDates", () => {
   });
   test("data.error returns null and is not cached", async () => {
     esriRequestMock.mockResolvedValue({ data: { error: { message: "boom" } } });
-    expect(await queryIndexSummaryAvailableDates({ region: 3 })).toBeNull();
-    expect(await queryIndexSummaryAvailableDates({ region: 3 })).toBeNull();
+    expect(await queryIndexSummaryAvailableDates({ district: 3 })).toBeNull();
+    expect(await queryIndexSummaryAvailableDates({ district: 3 })).toBeNull();
     expect(esriRequestMock).toHaveBeenCalledTimes(2);
   });
   test("zero features returns null", async () => {
     esriRequestMock.mockResolvedValue({ data: { features: [] } });
-    expect(await queryIndexSummaryAvailableDates({ region: 3 })).toBeNull();
+    expect(await queryIndexSummaryAvailableDates({ district: 3 })).toBeNull();
   });
   test("untranslatable access returns null, 1=0 returns [] without request", async () => {
     getAccessWhereMock.mockReturnValue("turi='x'");
@@ -211,5 +205,54 @@ describe("queryIndexSummaryAvailableDates", () => {
     getAccessWhereMock.mockReturnValue("1=0");
     expect(await queryIndexSummaryAvailableDates({})).toEqual([]);
     expect(esriRequestMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("merged region series and dates", () => {
+  const D = (day: number): number => Date.UTC(2025, 3, day);
+  const row = (day: number, polygon_count = 2): { attributes: Record<string, number> } => ({
+    attributes: { raster_date: D(day), polygon_count, wsum_ndvi: 1.2, w_ndvi: 2 },
+  });
+  const respond = (features: unknown[]): void =>
+    { esriRequestMock.mockResolvedValue({ data: { features } }); };
+  const REGION_BASE = { ...BASE, region: 3 };
+
+  test("series and dates for a region share exactly one request", async () => {
+    respond([row(1), row(15), row(30), row(31)]);
+    const series = await queryIndexSummaryTimeseries(REGION_BASE);
+    const dates = await queryIndexSummaryAvailableDates({ region: 3 });
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+    expect(esriRequestMock.mock.calls[0][1].query.where).toBe(
+      "region_id='3' AND valid_fields > 0",
+    );
+    expect(series).toHaveLength(3);
+    expect(dates).toEqual(["2025-04-01", "2025-04-15", "2025-04-30", "2025-05-01"]);
+  });
+  test("date filter is inclusive at both ends", async () => {
+    respond([row(0), row(1), row(30), row(31)]);
+    const series = await queryIndexSummaryTimeseries(REGION_BASE);
+    expect(series).toHaveLength(2);
+  });
+  test("dates keep only rows with polygon_count > 0", async () => {
+    respond([row(1), row(2, 0)]);
+    expect(await queryIndexSummaryAvailableDates({ region: 3 })).toEqual(["2025-04-01"]);
+  });
+  test("empty year after filtering returns null", async () => {
+    respond([row(1)]);
+    expect(
+      await queryIndexSummaryTimeseries({ startDate: "2026-01-01", endDate: "2026-12-31", region: 3 }),
+    ).toBeNull();
+  });
+  test("crop request keeps its own where", async () => {
+    respond([row(1)]);
+    await queryIndexSummaryTimeseries({ ...REGION_BASE, cropId: "5" });
+    expect(esriRequestMock.mock.calls[0][1].query.where).toContain("crop_id='5'");
+    expect(esriRequestMock.mock.calls[0][1].query.where).toContain("raster_date >=");
+  });
+  test("failure falls back for both and is not cached", async () => {
+    esriRequestMock.mockResolvedValue({ data: { error: { message: "boom" } } });
+    expect(await queryIndexSummaryTimeseries(REGION_BASE)).toBeNull();
+    expect(await queryIndexSummaryAvailableDates({ region: 3 })).toBeNull();
+    expect(esriRequestMock).toHaveBeenCalledTimes(2);
   });
 });
