@@ -113,6 +113,41 @@ export function aggregateVhServiceRows(
   return finalizeVhCategories(categoryAreaMap, categoryFieldCountMap);
 }
 
+export type FarmerAreaField = { uniqueid: string; maydon: number };
+export type FarmerFieldStatus = { uniqueid: string; statusCode: number };
+
+/**
+ * Farmer bar: sum each field's maydon (ha) under its yearly status. Fields
+ * without a known status are in no category; a field counts once.
+ */
+export function aggregateFarmerFieldStatus(
+  fields: readonly FarmerAreaField[],
+  statuses: readonly FarmerFieldStatus[],
+  statusNames: Readonly<Record<number, string>>,
+): VHBarData {
+  const statusById = new Map<string, number>();
+  for (const status of statuses) {
+    const key = normalizeUniqueidKey(status.uniqueid);
+    if (key && !statusById.has(key)) statusById.set(key, status.statusCode);
+  }
+  const perStatus = new Map<string, VhServiceStatusRow>();
+  const counted = new Set<string>();
+  for (const field of fields) {
+    const key = normalizeUniqueidKey(field.uniqueid);
+    if (!key || counted.has(key)) continue;
+    counted.add(key);
+    const name = statusNames[statusById.get(key) ?? Number.NaN];
+    if (!name) continue;
+    const row = perStatus.get(name) ?? { ndvi_status: name, count: 0, areaHa: 0 };
+    perStatus.set(name, {
+      ndvi_status: name,
+      count: row.count + 1,
+      areaHa: row.areaHa + (Number(field.maydon) || 0),
+    });
+  }
+  return aggregateVhServiceRows(Array.from(perStatus.values()));
+}
+
 /**
  * Join vegetation status rows to polygon areas by uniqueid (deduped).
  * Kept for the table/polygon join path; Localization may call when that path

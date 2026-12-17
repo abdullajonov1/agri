@@ -5,7 +5,8 @@ import { AGRI_ESRI_REQUEST_TIMEOUT_MS } from "../../../shared/agri-http";
 import { getAgriServiceUrls } from "../../../shared/agri-service-urls";
 import { agroV5Log } from "../../agri-debug-log";
 import type { AgriAttributes } from "../../agri-layer-types";
-import { combineWithSummaryAccess } from "../veg-summary-series";
+import { getAccessWhere } from "../../../shared/agri-access-config";
+import { combineWithSummaryAccess, translateAccessWhereForSummary } from "../veg-summary-series";
 import { STATUS_CODE_TO_NDVI_STATUS } from "./status-counts-summary";
 
 const ACCESS_NONE = "1=0";
@@ -121,6 +122,95 @@ export async function queryFieldStatusUniqueIds(
         reason: err instanceof Error ? err.message : String(err),
         where: where.slice(0, LOG_WHERE_MAX),
       },
+      LOG_TOPIC,
+    );
+    return null;
+  }
+}
+
+export interface FieldStatusRow {
+  uniqueid: string;
+  statusCode: number;
+}
+
+const BY_IDS_CACHE_NAMESPACE = "veg-field-status-by-ids";
+const BY_IDS_CHUNK_SIZE = 1000;
+
+export const fieldStatusByIdsCache = new Map<string, Promise<FieldStatusRow[]>>();
+
+async function fetchStatusChunk(
+  year: number,
+  ids: string[],
+  accessWhere: string,
+): Promise<FieldStatusRow[]> {
+  const [esriRequest] = await loadArcGISJSAPIModules(["esri/request"]);
+  const list = ids.map((id) => `'${escapeArcGIS(id)}'`).join(",");
+  const main = `year = ${year} AND uniqueid IN (${list})`;
+  const res = await esriRequest(`${getAgriServiceUrls().fieldStatusYearUrl}/query`, {
+    method: "post",
+    query: {
+      f: "json",
+      where: accessWhere ? `(${accessWhere}) AND (${main})` : main,
+      outFields: "uniqueid,status_code",
+      returnGeometry: false,
+    },
+    responseType: "json",
+    timeout: AGRI_ESRI_REQUEST_TIMEOUT_MS,
+  });
+  if (res?.data?.error) {
+    throw new Error(String(res.data.error.message || "query error"));
+  }
+  const features: Array<{ attributes?: AgriAttributes }> = res?.data?.features ?? [];
+  return features.map((f) => ({
+    uniqueid: String(f.attributes?.uniqueid ?? "").trim(),
+    statusCode: Number(f.attributes?.status_code),
+  }));
+}
+
+async function fetchStatusByIds(
+  year: number,
+  ids: string[],
+  accessWhere: string,
+): Promise<FieldStatusRow[]> {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += BY_IDS_CHUNK_SIZE) {
+    chunks.push(ids.slice(i, i + BY_IDS_CHUNK_SIZE));
+  }
+  const parts = await Promise.all(
+    chunks.map((chunk) => fetchStatusChunk(year, chunk, accessWhere)),
+  );
+  return parts.flat().filter((row) => row.uniqueid !== "");
+}
+
+/**
+ * Yearly status of the given fields (one POST per 1000 ids), cached by
+ * `cacheKey` (the farmer key). Null when the query cannot be answered
+ * (bad year, unmappable access, service error) so callers can fall back.
+ */
+export async function queryFieldStatusByIds(
+  year: number,
+  uniqueIds: readonly string[],
+  cacheKey?: string,
+): Promise<FieldStatusRow[] | null> {
+  if (!Number.isInteger(year) || year < MIN_YEAR || year > MAX_YEAR) return null;
+  const ids = Array.from(new Set(uniqueIds.map((id) => String(id ?? "").trim()).filter(Boolean)));
+  if (ids.length === 0) return [];
+  const access = translateAccessWhereForSummary(getAccessWhere());
+  if (access === null) return null;
+  if (access === ACCESS_NONE) return [];
+  const key = `${year}|${cacheKey ?? `${ids.length}:${ids[0]}:${ids[ids.length - 1]}`}`;
+  try {
+    return await rememberAsync({
+      memory: fieldStatusByIdsCache,
+      namespace: BY_IDS_CACHE_NAMESPACE,
+      key,
+      ttlMs: 0,
+      factory: () => fetchStatusByIds(year, ids, access),
+    });
+  } catch (err) {
+    agroV5Log(
+      "field-status-by-ids:fallback",
+      { reason: err instanceof Error ? err.message : String(err), ids: ids.length },
       LOG_TOPIC,
     );
     return null;

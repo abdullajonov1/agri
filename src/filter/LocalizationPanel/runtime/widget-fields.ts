@@ -3,6 +3,7 @@ import type { ChartDim } from "../../../gis/agri-chart-filter-order";
 import type { ShownRegionYearLayer } from "../../../gis/feature-layer-data";
 import type { AgriMapLayer } from "../../localization/agri-map-layer";
 import type { VHBarData } from "../../localization/vh-constants";
+import type { FarmerField } from "../../../data/agri-farmer-fields";
 import type {
   LocalizationBroadcastDetail,
   LocalizationHost,
@@ -126,6 +127,8 @@ export abstract class LocalizationWidgetFields extends React.PureComponent<
    * MapImage + VH bar the same way VH uniqueids do.
    */
   _farmerMapUniqueIds: string[] | null = null;
+  /** The selected farmer's fields (crop + area); set with `_farmerMapUniqueIds`. */
+  _farmerFields: FarmerField[] | null = null;
   /** True while applying a header STIR selection (skip geo-echo search clear). */
   _farmerSearchApplying = false;
   /**

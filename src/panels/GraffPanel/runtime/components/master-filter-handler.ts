@@ -126,6 +126,25 @@ interface MasterFilterPlan {
   nextLanguage: AgriLanguage;
 }
 
+/**
+ * Search keys to write. Only set when a farmer is active or the search must be
+ * cleared; otherwise the keys are omitted so a batched, not-yet-applied search
+ * update is never overwritten with a captured (stale) host.state value.
+ */
+function searchPatch(
+  nextFarmerInn: string,
+  shouldClearSearch: boolean,
+): Partial<{
+  searchText: string;
+  isSearchActive: boolean;
+  searchError: string | null;
+  searchResultCount: number | null;
+}> {
+  if (nextFarmerInn) return { searchText: nextFarmerInn, isSearchActive: true };
+  if (!shouldClearSearch) return {};
+  return { searchText: "", isSearchActive: false, searchError: null, searchResultCount: null };
+}
+
 /** setState + follow-up refresh once the plan decided a refetch is needed. */
 function applyMasterFilterPlan(host: GraffWidgetHost, plan: MasterFilterPlan): void {
   const { next, vhUniqueids, parentChanged, ndviDate, nextFarmerInn } = plan;
@@ -148,7 +167,8 @@ function applyMasterFilterPlan(host: GraffWidgetHost, plan: MasterFilterPlan): v
 
   // Search filter is scoped to the previous geography — clear on yil/viloyat/tuman,
   // unless master filter still carries an active header STIR selection.
-  const shouldClearSearch = !nextFarmerInn && geographyMoved;
+  const farmerCleared = !nextFarmerInn && !!String(host.state.farmerInn || "").trim();
+  const shouldClearSearch = !nextFarmerInn && (geographyMoved || farmerCleared);
 
   if (shouldClearPolygonSelection || shouldClearSearch) {
     // Prevent restoring a pre-selection extent from a previous geography.
@@ -163,7 +183,6 @@ function applyMasterFilterPlan(host: GraffWidgetHost, plan: MasterFilterPlan): v
   // Republic default is NDVI-only — drop SAVI/RVI/etc. when viloyat clears.
   const returningToRepublic =
     !String(next.viloyat || "").trim() && !!String(prevFilters.viloyat || "").trim();
-  const clearSearchMeta = shouldClearSearch && !nextFarmerInn;
 
   host.setState(
     {
@@ -186,16 +205,7 @@ function applyMasterFilterPlan(host: GraffWidgetHost, plan: MasterFilterPlan): v
       vegetationError: null,
       loadingVegetation: shouldRefreshGraph ? true : host.state.loadingVegetation,
       farmerInn: nextFarmerInn,
-      searchText: nextFarmerInn || (shouldClearSearch
-          ? ""
-          : host.state.searchText),
-      searchError: clearSearchMeta ? null : host.state.searchError,
-      searchResultCount: clearSearchMeta ? null : host.state.searchResultCount,
-      isSearchActive: nextFarmerInn
-        ? true
-        : shouldClearSearch
-          ? false
-          : host.state.isSearchActive,
+      ...searchPatch(nextFarmerInn, shouldClearSearch),
       records: [],
       currentPage: 1,
       loading: true,

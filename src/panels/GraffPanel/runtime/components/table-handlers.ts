@@ -1,5 +1,9 @@
 import type { GraffWidgetHost } from "../graff-host";
 import { buildUniqueidPlainOrBracedWhere } from "../../../../data/agri-uniqueid-sql";
+import { resolveTableScope } from "../../../../data/agri-table-facts";
+import { extractGraffYearToken } from "../../../../data/agri-graff-date";
+import { queryAgriRecordByUniqueId } from "../../../../gis/agri-table-data-source";
+import { getLockedViloyat } from "../../../../shared/agri-access-config";
 
 export const scrollSelectedRowIntoCenter = (host: GraffWidgetHost): void => {
   const container = host.tableContainerRef.current;
@@ -81,6 +85,55 @@ async function nullsSortFirst(
   return value === null || value === undefined;
 }
 
+/** True when the table WHERE is only year + region + district (no farmer, search, VH or crop). */
+export function isGeographyOnlyFilter(host: GraffWidgetHost): boolean {
+  const regional = host.state.regionalFilters;
+  if (!regional?.yil) return false;
+  if (regional.vh || regional.uzspace) return false;
+  if (String(host.state.farmerInn || "").trim()) return false;
+  return !(host.state.isSearchActive && String(host.state.searchText || "").trim());
+}
+
+/** True when the table WHERE is year + region + district + one committed farmer (nothing else). */
+export function isFarmerOnlyFilter(host: GraffWidgetHost): boolean {
+  const regional = host.state.regionalFilters;
+  if (!regional?.yil || regional.vh || regional.uzspace) return false;
+  const inn = String(host.state.farmerInn || "").trim();
+  return inn !== "" && String(host.state.searchText || "").trim() === inn;
+}
+
+/** Number or null for a stored code that may be a string. */
+function codeOf(value: unknown): number | null {
+  if (value == null || String(value).trim() === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * The selected field's record is already loaded and cached; reuse it for the
+ * row lookup when it lies inside the current year/region/district filter.
+ */
+async function findLoadedRecord(
+  host: GraffWidgetHost,
+  uniqueid: string,
+): Promise<Record<string, unknown> | null> {
+  if (!isGeographyOnlyFilter(host)) return null;
+  const { yil, viloyat, tuman } = host.state.regionalFilters;
+  const record = await queryAgriRecordByUniqueId(uniqueid);
+  if (!record) return null;
+  const scope = await resolveTableScope({
+    yil,
+    viloyat,
+    tuman,
+    lockedViloyat: getLockedViloyat(),
+  });
+  if (!scope) return null;
+  if (extractGraffYearToken(String(record.yil ?? "")) !== scope.year) return null;
+  if (scope.region !== null && codeOf(record.region) !== scope.region) return null;
+  if (scope.district !== null && codeOf(record.district) !== scope.district) return null;
+  return record;
+}
+
 /** Count rows that sort before the selected feature (same order as the table). */
 export async function resolveTablePageForUniqueid(host: GraffWidgetHost, uniqueid: string): Promise<number | null> {
   const layer = host.state.featureLayer;
@@ -108,7 +161,10 @@ export async function resolveTablePageForUniqueid(host: GraffWidgetHost, uniquei
     }
     findQ.returnGeometry = false;
     findQ.num = 1;
-    let found = (await layer.queryFeatures(findQ))?.features?.[0];
+    const loaded = await findLoadedRecord(host, uniqueid);
+    let found: { attributes?: Record<string, unknown> | null } | undefined = loaded
+      ? { attributes: loaded }
+      : (await layer.queryFeatures(findQ))?.features?.[0];
 
     // Fallback: id exists but outside current filters — still try unfiltered
     // lookup only to confirm the id; page resolve needs filtered set.

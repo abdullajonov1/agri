@@ -6,6 +6,7 @@ import type { ChartDim, ChartFilterFlags } from "../../../../gis/agri-chart-filt
 import type { ShownRegionYearLayer } from "../../../../gis/feature-layer-data";
 import type { MapZoomRequest } from "../../../localization/map-zoom-policy";
 import type { VHBarData } from "../../../localization/vh-constants";
+import type { FarmerField } from "../../../../data/agri-farmer-fields";
 import type { FilterState, GeoWidgetState, GraffSearchRecord } from "../widget-state";
 
 /** Config keys the Localization panel reads (plain object from the dashboard shell). */
@@ -51,6 +52,8 @@ export interface LocalizationHost {
   _graffSearchDebounceTimer: TimerHandle | null;
   _graffAutoCompleteRequestId: number;
   _farmerMapUniqueIds: string[] | null;
+  /** The selected farmer's fields (crop + area); set with `_farmerMapUniqueIds`. */
+  _farmerFields: FarmerField[] | null;
   _farmerSearchApplying: boolean;
   _preFarmerSearchGeo: { viloyat: string; tuman: string } | null;
   _zoomRequestId: number;

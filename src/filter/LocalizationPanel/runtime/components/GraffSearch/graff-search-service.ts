@@ -4,6 +4,7 @@ import {
   getAgriTableDataLayer,
   queryAgriUniqueIdsForFarmerInn,
 } from "../../../../../gis/agri-table-data-source";
+import { getFarmerFields, type FarmerField } from "../../../../../data/agri-farmer-fields";
 import { type React } from "jimu-core";
 import { agriLog } from "../localization-log";
 import type { LocalizationHost } from "../host";
@@ -315,6 +316,7 @@ export const handleGraffSearchInputChange = (
     const restore = host._preFarmerSearchGeo;
     host._preFarmerSearchGeo = null;
     host._farmerMapUniqueIds = null;
+    host._farmerFields = null;
     host.setState(
       {
         graffSearchText: nextValue,
@@ -417,6 +419,7 @@ export const clearFarmerSearchAndRestoreGeo = (host: LocalizationHost): void => 
   const restore = host._preFarmerSearchGeo;
   host._preFarmerSearchGeo = null;
   host._farmerMapUniqueIds = null;
+  host._farmerFields = null;
 
   const nextViloyat =
     restore != null ? String(restore.viloyat || "") : host.state.viloyat;
@@ -527,6 +530,7 @@ export const handleGraffSearchRowClick = (host: LocalizationHost, record: GraffS
       void host.applyFarmerSearchSelection(inn);
     } else {
       host._farmerMapUniqueIds = null;
+      host._farmerFields = null;
       host._farmerSearchApplying = false;
       host.broadcastFilterState();
       void host.applyMapFiltersOptimized({
@@ -537,6 +541,41 @@ export const handleGraffSearchRowClick = (host: LocalizationHost, record: GraffS
   });
 };
 
+const YEAR_TOKEN = /\b(?:18|19|20)\d{2}\b/;
+const NUMERIC_GEO_CLAUSE = /^\s*(region|district)\s*=\s*'?(\d+)'?\s*$/i;
+
+/** Numeric code of a `region = N` / `district = N` clause; null when it is not that shape. */
+const readGeoCode = (clause: string, field: "region" | "district"): number | null => {
+  const match = NUMERIC_GEO_CLAUSE.exec(clause);
+  return match && match[1].toLowerCase() === field ? Number(match[2]) : null;
+};
+
+/**
+ * The farmer's parcels. One Agri_table_data query (fields with crop + area)
+ * when year and geography are numeric codes; otherwise the old id query.
+ */
+const loadFarmerParcels = async (
+  host: LocalizationHost,
+  inn: string,
+): Promise<{ ids: string[]; fields: FarmerField[] | null }> => {
+  const yil = String(host.state.yil || "").match(YEAR_TOKEN)?.[0] ?? "";
+  const vilClause = host.buildViloyatRegionClause();
+  const tumanClause = host.state.tuman ? host.buildTumanDistrictClause() : "";
+  const region = vilClause ? readGeoCode(vilClause, "region") : null;
+  const district = tumanClause ? readGeoCode(tumanClause, "district") : null;
+  const numericScope =
+    yil !== "" &&
+    (!vilClause || region !== null) &&
+    (!tumanClause || district !== null);
+  if (numericScope) {
+    const fields = await getFarmerFields({ yil, region, district, inn });
+    return { ids: Array.from(new Set(fields.map((f) => f.uniqueid))), fields };
+  }
+  const scopeParts = [buildYearLikeClause(host.state.yil), vilClause, tumanClause].filter(Boolean);
+  const ids = await queryAgriUniqueIdsForFarmerInn(inn, scopeParts.join(" AND "));
+  return { ids, fields: null };
+};
+
 /**
  * Resolve STIR → uniqueids, then refresh pie / VH / map zoom to those fields.
  */
@@ -545,25 +584,17 @@ export const applyFarmerSearchSelection = async (host: LocalizationHost, inn: st
   const cleanInn = String(inn || "").trim();
   if (!cleanInn) {
     host._farmerMapUniqueIds = null;
+    host._farmerFields = null;
     return;
   }
 
   host._farmerSearchApplying = true;
   try {
-    const scopeParts: string[] = [];
-    const yearClause = buildYearLikeClause(host.state.yil);
-    if (yearClause) scopeParts.push(yearClause);
-    const vilClause = host.buildViloyatRegionClause();
-    if (vilClause) scopeParts.push(vilClause);
-    if (host.state.tuman) {
-      const tumanClause = host.buildTumanDistrictClause();
-      if (tumanClause) scopeParts.push(tumanClause);
-    }
-    const scopeWhere = scopeParts.join(" AND ");
-    const ids = await queryAgriUniqueIdsForFarmerInn(cleanInn, scopeWhere);
+    const { ids, fields } = await loadFarmerParcels(host, cleanInn);
     if (!host._isMounted) return;
     if (String(host.state.selectedFarmerInn || "").trim() !== cleanInn) return;
     host._farmerMapUniqueIds = ids;
+    host._farmerFields = fields;
 
     agriLog("farmerSearch:applied", {
       inn: cleanInn,
@@ -584,6 +615,7 @@ export const applyFarmerSearchSelection = async (host: LocalizationHost, inn: st
       error: errorMessage(error),
     });
     host._farmerMapUniqueIds = [];
+    host._farmerFields = null;
     host.broadcastFilterState();
   } finally {
     host._farmerSearchApplying = false;

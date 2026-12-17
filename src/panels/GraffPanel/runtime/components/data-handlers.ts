@@ -7,6 +7,10 @@ import { buildSpatialJoinWhere, queryAgriUniqueIdsForWhere } from "../../../../g
 import { graffRegionalFiltersChanged } from "../../../../data/agri-graff-date";
 import type { VegetationIndiceType } from "../../../../gis/agri-polygon-api-source";
 import { graffLog } from "../graff-log";
+import { getTableStats } from "../../../../data/agri-table-facts";
+import { getLockedViloyat } from "../../../../shared/agri-access-config";
+import { loadFarmerPage, type TablePage } from "./farmer-page";
+import { isGeographyOnlyFilter } from "./table-handlers";
 
 export const fetchFilterOptions = (host: GraffWidgetHost): Promise<void> => {
   if (host._filterOptionsPromise) return host._filterOptionsPromise;
@@ -166,32 +170,118 @@ export const getUniqueValues = async (host: GraffWidgetHost, fieldName: string):
 
 const COUNT_CACHE_MAX = 30;
 const COUNT_CACHE_TTL_MS = 10 * 60 * 1000;
-interface CountEntry {
-  count: number;
+const PAGE_CACHE_MAX = 20;
+const PAGE_CACHE_TTL_MS = 60 * 1000;
+
+interface SharedEntry<T> {
+  promise: Promise<T>;
   at: number;
 }
-const countCaches = new WeakMap<object, Map<string, CountEntry>>();
+type SharedCache<T> = Map<string, SharedEntry<T>>;
 
-/** Total row count for a WHERE, cached per layer so paging does not repeat it. */
-async function getTotalCount(layer: __esri.FeatureLayer, where: string): Promise<number> {
-  const cache = countCaches.get(layer) ?? new Map<string, CountEntry>();
-  countCaches.set(layer, cache);
-  const hit = cache.get(where);
-  if (hit && Date.now() - hit.at < COUNT_CACHE_TTL_MS) return hit.count;
-  try {
+function sharedCacheFor<T>(store: WeakMap<object, SharedCache<T>>, layer: object): SharedCache<T> {
+  const cache = store.get(layer) ?? new Map<string, SharedEntry<T>>();
+  store.set(layer, cache);
+  return cache;
+}
+
+/** Returns the live promise for `key`, or starts `load` and remembers it. */
+function shareRequest<T>(
+  cache: SharedCache<T>,
+  key: string,
+  limits: { max: number; ttlMs: number },
+  load: () => Promise<T>,
+  onError: () => void,
+): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < limits.ttlMs) return hit.promise;
+  const promise = load();
+  if (cache.size >= limits.max) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, { promise, at: Date.now() });
+  promise.catch(() => {
+    if (cache.get(key)?.promise === promise) onError();
+  });
+  return promise;
+}
+
+const countCaches = new WeakMap<object, SharedCache<number>>();
+const pageCaches = new WeakMap<object, SharedCache<__esri.FeatureSet>>();
+
+/** Facts hold the row count for year + region + district; null when unusable. */
+async function countFromFacts(host: GraffWidgetHost): Promise<number | null> {
+  if (!isGeographyOnlyFilter(host)) return null;
+  const { yil, viloyat, tuman } = host.state.regionalFilters;
+  const stats = await getTableStats({ yil, viloyat, tuman, lockedViloyat: getLockedViloyat() });
+  return stats ? stats.count : null;
+}
+
+/** Total row count for a WHERE, shared per layer so paging does not repeat it. */
+async function getTotalCount(
+  host: GraffWidgetHost,
+  layer: __esri.FeatureLayer,
+  where: string,
+): Promise<number> {
+  const cache = sharedCacheFor(countCaches, layer);
+  const load = async (): Promise<number> => {
+    const fromFacts = await countFromFacts(host);
+    if (fromFacts !== null) return fromFacts;
     const countQuery = layer.createQuery();
     countQuery.where = where;
-    const count = Number(await layer.queryFeatureCount(countQuery)) || 0;
-    if (cache.size >= COUNT_CACHE_MAX) {
-      const oldest = cache.keys().next().value;
-      if (oldest !== undefined) cache.delete(oldest);
-    }
-    cache.set(where, { count, at: Date.now() });
-    return count;
+    return Number(await layer.queryFeatureCount(countQuery)) || 0;
+  };
+  const request = shareRequest(
+    cache,
+    where,
+    { max: COUNT_CACHE_MAX, ttlMs: COUNT_CACHE_TTL_MS },
+    load,
+    () => {
+      cache.clear();
+    },
+  );
+  try {
+    return await request;
   } catch {
-    cache.clear();
     return 0;
   }
+}
+
+/** One page request per layer + where + order + offset + size within 60 s. */
+function queryPageShared(layer: __esri.FeatureLayer, q: __esri.Query): Promise<__esri.FeatureSet> {
+  const cache = sharedCacheFor(pageCaches, layer);
+  const key = JSON.stringify([q.where, q.orderByFields, q.start, q.num]);
+  return shareRequest(
+    cache,
+    key,
+    { max: PAGE_CACHE_MAX, ttlMs: PAGE_CACHE_TTL_MS },
+    () => layer.queryFeatures(q),
+    () => {
+      cache.delete(key);
+    },
+  );
+}
+
+async function loadServerPage(
+  host: GraffWidgetHost,
+  layer: __esri.FeatureLayer,
+  whereClause: string,
+  outFields: string[],
+  wantedPage: number,
+): Promise<TablePage | null> {
+  const totalCount = await getTotalCount(host, layer, whereClause);
+  const totalPages = Math.max(1, Math.ceil(totalCount / host.RECORDS_PER_PAGE) || 1);
+  const safePage = Math.min(wantedPage, totalPages);
+  const q = layer.createQuery();
+  q.where = whereClause;
+  q.outFields = outFields;
+  q.returnGeometry = false;
+  q.orderByFields = host.getTableOrderByFields();
+  q.num = host.RECORDS_PER_PAGE;
+  q.start = (safePage - 1) * host.RECORDS_PER_PAGE;
+  const queryResult = await queryPageShared(layer, q);
+  return { totalCount, safePage, features: queryResult?.features ?? [] };
 }
 
 export const fetchData = async (host: GraffWidgetHost, opts?: { preservePage?: boolean }) => {
@@ -322,24 +412,12 @@ export const fetchData = async (host: GraffWidgetHost, opts?: { preservePage?: b
     if (pendingId && target === null) host._pendingScrollUniqueid = null;
     const wantedPage = target ?? page;
 
-    const totalCount = await getTotalCount(featureLayer, whereClause);
-    if (isStale()) return;
+    const loaded =
+      (await loadFarmerPage(host, outFields, oidField, wantedPage)) ??
+      (await loadServerPage(host, featureLayer, whereClause, outFields, wantedPage));
+    if (isStale() || !loaded) return;
+    const { totalCount, safePage, features } = loaded;
 
-    const totalPages = Math.max(1, Math.ceil(totalCount / host.RECORDS_PER_PAGE) || 1);
-    const safePage = Math.min(wantedPage, totalPages);
-
-    const q = featureLayer.createQuery();
-    q.where = whereClause;
-    q.outFields = outFields;
-    q.returnGeometry = false;
-    q.orderByFields = host.getTableOrderByFields();
-    q.num = host.RECORDS_PER_PAGE;
-    q.start = (safePage - 1) * host.RECORDS_PER_PAGE;
-
-    const queryResult = await featureLayer.queryFeatures(q);
-    if (isStale()) return;
-
-    const features = queryResult?.features ?? [];
     let records: RecordData[] = features.map((ft) => {
       const a: Record<string, unknown> = ft.attributes || {};
       // Keep compatibility with existing code expecting `record.objectid`.

@@ -23,6 +23,20 @@ const countAcrossLayers = async (
   return perLayerCounts.reduce((sum, value) => sum + value, 0);
 };
 
+/**
+ * Field count of the selected farmer (crop filter applied) from the fields
+ * the search already loaded; null → ask the service as before.
+ */
+const countFarmerFields = (host: LocalizationHost): number | null => {
+  const fields = host._farmerFields;
+  if (!fields || !Array.isArray(host._farmerMapUniqueIds)) return null;
+  const turlar = host.getSelectedTurlar();
+  if (turlar.length === 0) return fields.length;
+  const cropIds = turlar.map((turi) => host.resolveCropIdForTuri(turi));
+  if (cropIds.some((id) => !id)) return null;
+  return fields.filter((field) => cropIds.includes(field.cropId)).length;
+};
+
 export const fetchDataWithCurrentState = async (host: LocalizationHost) => {
   if (!host._isMounted || host.state.connectionStatus !== "connected") return;
   const requestId = ++host._filterDataRequestId;
@@ -77,8 +91,9 @@ export const fetchDataWithCurrentState = async (host: LocalizationHost) => {
       factsCount = stats ? stats.count : null;
     }
 
+    const farmerCount = hasFarmer ? countFarmerFields(host) : null;
     const totalCountFromService =
-      factsCount ?? (await countAcrossLayers(host, layers, false));
+      farmerCount ?? factsCount ?? (await countAcrossLayers(host, layers, false));
 
     if (!isCurrent()) return;
 

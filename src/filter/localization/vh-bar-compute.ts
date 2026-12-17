@@ -8,9 +8,18 @@
 import type { ChartFilterFlags } from "../../gis/agri-chart-filter-order";
 import { queryVegetationAvailableDates } from "../../gis/agri-vegetation-data-source";
 import { getVhBarLatestStatusCountsCached } from "../../data/agri-stats-store";
-import { queryStatusCountsSummary } from "../../gis/vegetation/status/status-counts-summary";
+import {
+  queryStatusCountsSummary,
+  STATUS_CODE_TO_NDVI_STATUS,
+} from "../../gis/vegetation/status/status-counts-summary";
 import { regionDisplayNameToSoato } from "../../gis/feature-layer/region-names";
-import { aggregateVhServiceRows, buildEmptyVhBarData } from "./vh-bar-aggregate";
+import { queryFieldStatusByIds } from "../../gis/vegetation/status/field-status-summary";
+import type { FarmerField } from "../../data/agri-farmer-fields";
+import {
+  aggregateFarmerFieldStatus,
+  aggregateVhServiceRows,
+  buildEmptyVhBarData,
+} from "./vh-bar-aggregate";
 import type { VHBarData } from "./vh-constants";
 import { errorMessage } from "../../shared/agri-plain-object";
 
@@ -46,6 +55,10 @@ export type VhBarComputeDeps = {
   log: (phase: string, detail?: Record<string, unknown>) => void;
   /** Header STIR selection — uniqueids of that farmer's parcels. */
   farmerUniqueIds?: string[] | null;
+  /** The farmer's fields (crop + area) from the one search query. */
+  farmerFields?: FarmerField[] | null;
+  /** Cache key of that farmer for the yearly status query. */
+  farmerKey?: string;
 };
 
 type VhBarCountsArgs = {
@@ -78,6 +91,34 @@ function loadVhBarCounts(useSummary: boolean, args: VhBarCountsArgs) {
           uniqueIds: args.uniqueIds,
         }).then((counts) => ({ counts, fromSummary: false })),
   );
+}
+
+/**
+ * Farmer bar from the farmer's own fields + their yearly status (one status
+ * query). Null when that query fails, so the caller runs the old path.
+ */
+async function computeFarmerFieldsBar(
+  deps: VhBarComputeDeps,
+  year: number,
+  cropIds: string[] | undefined,
+): Promise<VHBarData | null> {
+  const fields = deps.farmerFields ?? [];
+  const wanted = fields.filter(
+    (field) => !cropIds || cropIds.includes(field.cropId),
+  );
+  if (wanted.length === 0) return buildEmptyVhBarData();
+  try {
+    const statuses = await queryFieldStatusByIds(
+      year,
+      fields.map((field) => field.uniqueid),
+      deps.farmerKey,
+    );
+    if (!statuses) return null;
+    return aggregateFarmerFieldStatus(wanted, statuses, STATUS_CODE_TO_NDVI_STATUS);
+  } catch (error) {
+    deps.log("computeVhBarData:farmer-status-failed", { error: errorMessage(error) });
+    return null;
+  }
 }
 
 type DatesScope = { selectedYear: string; republic: boolean; locked: boolean };
@@ -231,6 +272,14 @@ export async function executeVhBarCompute(
   const startedAt = Date.now();
 
   try {
+    if (farmerFilter && deps.farmerFields) {
+      const farmerBar = await computeFarmerFieldsBar(
+        deps,
+        Number(selectedYear),
+        cropFilter,
+      );
+      if (farmerBar) return deps.isMounted() ? farmerBar : null;
+    }
     // Calendar options (viloyat / tuman only) load beside the VH stats.
     const datesPromise = republic
       ? Promise.resolve([] as string[])

@@ -148,6 +148,7 @@ export const executeComputeVhBarData = async (host: LocalizationHost): Promise<V
   // Tag the resulting bar date with the geography this compute reads below;
   // by the time it resolves the user may already be on another viloyat.
   const geoKeyAtStart = host.makeVhBarDateGeoKey();
+  const farmerInn = String(host.state.selectedFarmerInn || "").trim();
   return executeVhBarCompute({
     state: {
       viloyat: host.state.viloyat,
@@ -173,9 +174,16 @@ export const executeComputeVhBarData = async (host: LocalizationHost): Promise<V
     setState: (patch) => { host.setState(patch); },
     prefetchVhStatusUniqueIds: (date) => { host.prefetchVhStatusUniqueIds(date); },
     log: (phase, detail) => { agriLog(phase, detail); },
-    farmerUniqueIds: String(host.state.selectedFarmerInn || "").trim()
-      ? host._farmerMapUniqueIds
-      : null,
+    farmerUniqueIds: farmerInn ? host._farmerMapUniqueIds : null,
+    // Fields only count while the ids they were loaded with are still set.
+    farmerFields:
+      farmerInn && host._farmerMapUniqueIds ? (host._farmerFields ?? null) : null,
+    farmerKey: [
+      host.state.yil,
+      host.state.lockedViloyat ?? host.state.viloyat,
+      host.state.tuman,
+      farmerInn,
+    ].join("|"),
   });
 };
 /**
