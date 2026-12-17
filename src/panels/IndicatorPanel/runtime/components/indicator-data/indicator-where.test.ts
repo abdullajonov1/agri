@@ -1,3 +1,9 @@
+jest.mock("../../../../../shared/agri-access-config", () => ({
+  ...jest.requireActual("../../../../../shared/agri-access-config"),
+  getAccessWhere: (): string => "1=1",
+  getAccessWhereHash: (): string => "full",
+  combineAccessWhere: (where?: string): string => String(where ?? "").trim() || "1=1",
+}));
 import { makeIndicatorHost } from "../../__test-utils__/indicator-host-stub";
 import { buildApiUrl, buildWhereClause } from "./indicator-where";
 

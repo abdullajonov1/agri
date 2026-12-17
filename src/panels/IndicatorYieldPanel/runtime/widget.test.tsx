@@ -24,14 +24,26 @@ jest.mock("../../../data/agri-filter-bus", () => ({
     return mockState.unbind;
   },
 }));
-jest.mock("../../../gis/agri-table-data-source", () => ({
-  getAgriTableDataLayer: (): Promise<unknown> => mockGetLayer() as Promise<unknown>,
-}));
 jest.mock("../../../data/agri-indicator-stats", () => ({
   queryIndicatorOutStatNullable: (o: unknown): Promise<number | null> =>
     mockQuery(o) as Promise<number | null>,
 }));
+const mockStats = jest.fn();
+const mockRecord = jest.fn();
+jest.mock("../../../data/agri-table-facts", () => ({
+  getTableStats: (f: unknown): Promise<unknown> => mockStats(f) as Promise<unknown>,
+}));
+jest.mock("../../../gis/agri-table-data-source", () => ({
+  getAgriTableDataLayer: (): Promise<unknown> => mockGetLayer() as Promise<unknown>,
+  queryAgriRecordByUniqueId: (u: string): Promise<unknown> => mockRecord(u) as Promise<unknown>,
+}));
 
+jest.mock("../../../shared/agri-access-config", () => ({
+  ...jest.requireActual("../../../shared/agri-access-config"),
+  getAccessWhere: (): string => "1=1",
+  getAccessWhereHash: (): string => "full",
+  combineAccessWhere: (where?: string): string => String(where ?? "").trim() || "1=1",
+}));
 import { act, render, screen } from "@testing-library/react";
 import { React, type AllWidgetProps } from "jimu-core";
 import AgriIndicatorYield from "./widget";
@@ -60,6 +72,60 @@ describe("AgriIndicatorYield", () => {
     mockState.unbind = jest.fn();
     mockGetLayer.mockReset().mockResolvedValue({ layer: LAYER });
     mockQuery.mockReset().mockResolvedValue(3.5);
+    mockStats.mockReset().mockResolvedValue(null);
+    mockRecord.mockReset().mockResolvedValue(null);
+  });
+
+  it("uses shared facts average without a layer query", async () => {
+    mockStats.mockResolvedValue({ avgYield: 42 });
+    await mount();
+    await send({ filters: { yil: "2024", viloyat: "A", tuman: "B", turlar: ["Bugdoy"] } });
+    expect(mockStats).toHaveBeenCalledWith(
+      expect.objectContaining({ yil: "2024", viloyat: "A", tuman: "B", turlar: ["Bugdoy"] }),
+    );
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(screen.getByTestId("count").textContent).toBe("42");
+  });
+
+  it("uses the selected field row yld without a layer query", async () => {
+    mockRecord.mockResolvedValue({ yil: "2024", yld: 7.25 });
+    await mount();
+    await send({ filters: { yil: "2024", polygonMode: true, uniqueid: "u-1" } });
+    expect(mockRecord).toHaveBeenCalledWith("u-1");
+    expect(mockStats).not.toHaveBeenCalled();
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(screen.getByTestId("count").textContent).toBe("7.25");
+  });
+
+  it("shows a dash when the field row has no yld", async () => {
+    mockRecord.mockResolvedValue({ yil: "2024", yld: null });
+    await mount();
+    await send({ filters: { yil: "2024", polygonMode: true, uniqueid: "u-1" } });
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(screen.getByTestId("count").textContent).toBe("-");
+  });
+
+  it("falls back to the layer query when facts are null", async () => {
+    await mount();
+    await send({ filters: { yil: "2024" } });
+    expect(mockStats).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("count").textContent).toBe("3.5");
+  });
+
+  it("ignores a stale facts result", async () => {
+    let resolveFirst: (v: unknown) => void = () => undefined;
+    mockStats
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+      .mockResolvedValueOnce({ avgYield: 2 });
+    await mount();
+    await send({ filters: { yil: "2024" } });
+    await send({ filters: { yil: "2023" } });
+    await act(async () => {
+      resolveFirst({ avgYield: 99 });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("count").textContent).toBe("2");
   });
 
   it("shows the spinner until a year is known and does not query", async () => {

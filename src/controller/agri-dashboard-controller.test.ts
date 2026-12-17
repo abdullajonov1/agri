@@ -1,7 +1,5 @@
 const bootstrapMock = jest.fn();
-const regionRowsMock = jest.fn();
-const pieRowsMock = jest.fn();
-const indicatorMock = jest.fn();
+const groupedStatsMock = jest.fn();
 const timeseriesMock = jest.fn();
 const tableLayerMock = jest.fn();
 const vegLayerMock = jest.fn();
@@ -9,16 +7,8 @@ const vegLayerMock = jest.fn();
 jest.mock("../data/agri-bootstrap", () => ({
   getAgriDashboardBootstrap: (): Promise<unknown> => bootstrapMock(),
 }));
-jest.mock("../data/agri-region-stats", () => ({
-  queryRegionAggregateRows: (opts: Record<string, unknown>): Promise<unknown> => regionRowsMock(opts),
-}));
-jest.mock("../data/agri-pie-stats", () => ({
-  queryPieAggregateRows: (opts: Record<string, unknown>): Promise<unknown> => pieRowsMock(opts),
-}));
-jest.mock("../data/agri-indicator-stats", () => ({
-  queryIndicatorSumMaydon: (opts: Record<string, unknown>): Promise<unknown> => indicatorMock(opts),
-}));
 jest.mock("../data/agri-stats-store", () => ({
+  getGroupedStatsCached: (opts: Record<string, unknown>): Promise<unknown> => groupedStatsMock(opts),
   getGraffRegionalTimeseriesCached: (opts: Record<string, unknown>): Promise<unknown> =>
     timeseriesMock(opts),
 }));
@@ -27,6 +17,12 @@ jest.mock("../gis/agri-table-data-source", () => ({
 }));
 jest.mock("../gis/agri-vegetation-data-source", () => ({
   getAgriVegetationIndicesLayer: (): Promise<unknown> => vegLayerMock(),
+}));
+jest.mock("../shared/agri-access-config", () => ({
+  ...jest.requireActual("../shared/agri-access-config"),
+  getAccessWhere: (): string => "1=1",
+  getAccessWhereHash: (): string => "full",
+  combineAccessWhere: (where?: string): string => String(where ?? "").trim() || "1=1",
 }));
 jest.mock("../gis/agri-debug-log", () => ({ agroV5Log: jest.fn() }));
 
@@ -93,15 +89,13 @@ beforeEach(() => {
   localStorage.clear();
   resetDashboardPackStore();
   resetDashboardController();
-  [bootstrapMock, regionRowsMock, pieRowsMock, indicatorMock, timeseriesMock, tableLayerMock, vegLayerMock].forEach(
+  [bootstrapMock, groupedStatsMock, timeseriesMock, tableLayerMock, vegLayerMock].forEach(
     (m) => m.mockReset(),
   );
   bootstrapMock.mockResolvedValue(BOOTSTRAP);
   vegLayerMock.mockResolvedValue({});
   tableLayerMock.mockResolvedValue({ layer: tableLayer() });
-  regionRowsMock.mockResolvedValue({ rows: [{ name: "A", maydon: 10 }], totalArea: 10 });
-  pieRowsMock.mockResolvedValue({ rows: [{ key: "11", value: 4 }], totalValue: 4 });
-  indicatorMock.mockResolvedValue(42);
+  groupedStatsMock.mockResolvedValue([]);
   timeseriesMock.mockResolvedValue([{ date: "2024-05-01", ndvi: 0.5, polygon_count: 1 }]);
 });
 
@@ -165,7 +159,7 @@ describe("scheduleDashboardController", () => {
     expect(tableLayerMock).not.toHaveBeenCalled();
   });
 
-  test("republic year filter prefetches all slices and publishes ready pack", async () => {
+  test("republic year filter prefetches table facts and graff and publishes ready pack", async () => {
     scheduleDashboardController(detail({ yil: "2024" }));
     expect(getDashboardPack().phase).toBe("warming");
     await runScheduled();
@@ -173,13 +167,9 @@ describe("scheduleDashboardController", () => {
 
     expect(pack.phase).toBe("ready");
     expect(pack.statsDeferredToPanels).toBe(false);
-    expect(pack.region).toEqual(
-      expect.objectContaining({ view: "viloyat", groupField: "viloyat", totalArea: 10 }),
-    );
-    expect(pack.pie).toEqual(expect.objectContaining({ categoryField: "crop_id", totalValue: 4 }));
-    expect(pack.indicator).toEqual(
-      expect.objectContaining({ statOperation: "sum", attributeField: "maydon", value: 42 }),
-    );
+    expect(pack).not.toHaveProperty("region");
+    expect(pack).not.toHaveProperty("pie");
+    expect(pack).not.toHaveProperty("indicator");
     expect(pack.graff).toEqual(
       expect.objectContaining({
         region: null,
@@ -191,18 +181,20 @@ describe("scheduleDashboardController", () => {
     expect(pack.graffPolygon).toBeNull();
     // Republic graff only averages NDVI
     expect(timeseriesMock.mock.calls[0][0]).toEqual(expect.objectContaining({ avgFields: ["ndvi"] }));
-    expect(regionRowsMock.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ groupField: "viloyat", codeField: "region", areaField: "maydon" }),
+    expect(groupedStatsMock).toHaveBeenCalledTimes(1);
+    expect(groupedStatsMock.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ where: expect.stringContaining("yil = '2024'"), groupBy: ["region", "viloyat", "crop_id"] }),
     );
   });
 
-  test("viloyat + tuman resolve region/district codes for graff and tuman view for region", async () => {
+  test("viloyat + tuman resolve region/district codes for graff and one district-grouped facts query", async () => {
     scheduleDashboardController(
       detail({ yil: "2024", viloyat: "Andijon", tuman: "Asaka", turlar: ["Wheat"] }),
     );
     await runScheduled();
     const pack = await waitForPhase("ready");
-    expect(pack.region?.view).toBe("tuman");
+    expect(groupedStatsMock).toHaveBeenCalledTimes(1);
+    expect(groupedStatsMock.mock.calls[0][0].groupBy).toEqual(["district", "tuman", "crop_id"]);
     expect(pack.graff).toEqual(expect.objectContaining({ region: 1, district: 101, cropIds: ["11"] }));
     expect(timeseriesMock.mock.calls[0][0]).toEqual(
       expect.objectContaining({ region: 1, district: 101, cropId: "11", avgFields: undefined }),
@@ -231,7 +223,6 @@ describe("scheduleDashboardController", () => {
     await runScheduled();
     const pack = await waitForPhase("ready");
     expect(pack.graff).toBeNull();
-    expect(pack.indicator?.value).toBe(42);
   });
 
   test("year without a 4-digit token skips graff", async () => {
@@ -241,16 +232,13 @@ describe("scheduleDashboardController", () => {
     expect(timeseriesMock).not.toHaveBeenCalled();
   });
 
-  test("VH active defers pie/indicator but still packs region and graff without ndvi status", async () => {
+  test("VH active still warms table facts and packs graff without ndvi status", async () => {
     const vh = Object.keys(VH_TO_NDVI_STATUS)[0];
     scheduleDashboardController(detail({ yil: "2024", vh }));
     await runScheduled();
     const pack = await waitForPhase("ready");
     expect(pack.statsDeferredToPanels).toBe(true);
-    expect(pack.pie).toBeNull();
-    expect(pack.indicator).toBeNull();
-    expect(pack.region).not.toBeNull();
-    expect(pieRowsMock).not.toHaveBeenCalled();
+    expect(groupedStatsMock).toHaveBeenCalledTimes(1);
     expect(timeseriesMock.mock.calls[0][0].ndviStatus).toBeUndefined();
     expect(pack.graff?.scopeKey).toBe(
       buildGraffRegionalScopeKey({
@@ -263,13 +251,20 @@ describe("scheduleDashboardController", () => {
     );
   });
 
-  test("a failing slice becomes null without failing the pack", async () => {
-    pieRowsMock.mockRejectedValue(new Error("pie down"));
+  test("a failing table-facts warm-up does not fail the pack", async () => {
+    groupedStatsMock.mockRejectedValue(new Error("facts down"));
     scheduleDashboardController(detail({ yil: "2024" }));
     await runScheduled();
     const pack = await waitForPhase("ready");
-    expect(pack.pie).toBeNull();
-    expect(pack.region).not.toBeNull();
+    expect(pack.phase).toBe("ready");
+    expect(pack.graff).not.toBeNull();
+  });
+
+  test("one filter change sends exactly one Agri_table_data statistics query", async () => {
+    scheduleDashboardController(detail({ yil: "2024", viloyat: "Andijon" }));
+    await runScheduled();
+    await waitForPhase("ready");
+    expect(groupedStatsMock).toHaveBeenCalledTimes(1);
   });
 
   test("table layer failure publishes error phase with message", async () => {
@@ -318,28 +313,28 @@ describe("scheduleDashboardController", () => {
     await runScheduled();
     const pack = await waitForPhase("ready");
     expect(pack.filter.yil).toBe("2024");
-    expect(regionRowsMock).toHaveBeenCalledTimes(1);
+    expect(groupedStatsMock).toHaveBeenCalledTimes(1);
   });
 
   test("A -> B -> A while A is in flight ends with the pack for A", async () => {
     let releaseA: (v: unknown) => void = () => undefined;
-    regionRowsMock.mockImplementationOnce(
+    groupedStatsMock.mockImplementationOnce(
       () => new Promise((resolve) => { releaseA = resolve; }),
     );
     scheduleDashboardController(detail({ yil: "2024" }));
     await runScheduled();
-    expect(regionRowsMock).toHaveBeenCalledTimes(1);
+    expect(groupedStatsMock).toHaveBeenCalledTimes(1);
 
     scheduleDashboardController(detail({ yil: "2022" }));
     scheduleDashboardController(detail({ yil: "2024" }));
     await runScheduled();
-    releaseA({ rows: [{ name: "A", maydon: 10 }], totalArea: 10 });
+    releaseA([]);
     await runScheduled();
     const pack = await waitForPhase("ready");
 
     expect(pack.phase).toBe("ready");
     expect(pack.filter.yil).toBe("2024");
-    expect(regionRowsMock).toHaveBeenCalledTimes(1);
+    expect(groupedStatsMock).toHaveBeenCalledTimes(1);
   });
 
   test("switching to a cached B while A is in flight keeps B after A resolves", async () => {
@@ -349,16 +344,16 @@ describe("scheduleDashboardController", () => {
     setDashboardPack(emptyDashboardPack({ phase: "idle" }));
 
     let releaseA: (v: unknown) => void = () => undefined;
-    regionRowsMock.mockImplementationOnce(
+    groupedStatsMock.mockImplementationOnce(
       () => new Promise((resolve) => { releaseA = resolve; }),
     );
     scheduleDashboardController(detail({ yil: "2024" }));
     await runScheduled();
-    expect(regionRowsMock).toHaveBeenCalledTimes(1);
+    expect(groupedStatsMock).toHaveBeenCalledTimes(1);
 
     scheduleDashboardController(detail({ yil: "2023" }));
     expect(getDashboardPack().key).toBe(keyB);
-    releaseA({ rows: [{ name: "A", maydon: 10 }], totalArea: 10 });
+    releaseA([]);
     await runScheduled();
 
     expect(getDashboardPack().key).toBe(keyB);
