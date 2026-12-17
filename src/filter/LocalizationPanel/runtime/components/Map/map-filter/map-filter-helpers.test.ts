@@ -7,6 +7,7 @@ jest.mock("../../../../../../gis/feature-layer-data", () => ({
   refreshRegionYearMapExports: jest.fn(),
   isMapImageOwnedLayer: jest.fn((l: { owned?: boolean } | null) => Boolean(l?.owned)),
   getDetachedQueryLayerFor: jest.fn(),
+  collectRegionYearLeafLayers: jest.fn(() => []),
 }));
 jest.mock("../../../../../../gis/agri-table-data-source", () => ({
   getAgriTableDataUrl: jest.fn(() => "https://x/Agri_table_data/FeatureServer/0"),
@@ -16,6 +17,7 @@ jest.mock("../../../../../../gis/agri-table-data-source", () => ({
 
 import { buildNdviTableWhereWithRegion } from "../../../../../localization/map-where-clauses";
 import {
+  collectRegionYearLeafLayers,
   ensureRegionYearMapImagesReady,
   getDetachedQueryLayerFor,
   refreshRegionYearMapExports,
@@ -203,6 +205,28 @@ describe("map-filter-helpers", () => {
       expect(spatial.definitionExpression).toBe("uniqueid IN (a,b)");
       expect(owned.definitionExpression).toBe("keep");
       expect(host._prevDefinitionExpression).toBe("(yil = 2025) AND (ndvi_status = 'yaxshi')");
+    });
+
+    test("hides the region-year MapImage parents in republic view (nothing to export)", async () => {
+      const parent = { type: "map-image", visible: true };
+      jest.mocked(collectRegionYearLeafLayers).mockReturnValueOnce([{ type: "sublayer", parent }] as never);
+      const map = { id: "m" };
+      const host = applyHost({
+        getEffectiveViloyat: () => "",
+        state: { yil: "2025", activeMapView: { view: { map } } as unknown as JimuMapView },
+      });
+      await applyFiltersPersistent(host);
+      expect(parent.visible).toBe(false);
+    });
+
+    test("keeps the parents untouched when a region is shown", async () => {
+      const parent = { type: "map-image", visible: true };
+      jest.mocked(collectRegionYearLeafLayers).mockReturnValue([{ type: "sublayer", parent }] as never);
+      const map = { id: "m" };
+      const host = applyHost({ state: { yil: "2025", activeMapView: { view: { map } } as unknown as JimuMapView } });
+      await applyFiltersPersistent(host);
+      expect(parent.visible).toBe(true);
+      jest.mocked(collectRegionYearLeafLayers).mockReturnValue([]);
     });
 
     test("timed-out ensure re-syncs after preload; deferred pass skips refresh", async () => {

@@ -4,9 +4,11 @@ jest.mock("../../../../../gis/feature-layer-data", () => ({
   refreshRegionYearMapExports: jest.fn(),
   syncRegionYearLayerVisibility: jest.fn(() => []),
   unlockShownRegionYearFieldScales: jest.fn(),
+  collectRegionYearLeafLayers: jest.fn(() => []),
 }));
 
 import {
+  collectRegionYearLeafLayers,
   preloadRegionYearMapImages,
   refreshRegionYearMapExports,
   syncRegionYearLayerVisibility,
@@ -17,7 +19,11 @@ import type { JimuMapView } from "jimu-arcgis";
 import { makeFakeHost, type FakeHostInit } from "../__test-utils__/fake-host";
 import {
   buildWhereForLayer,
+  claimRegionYearZoomHold,
   clearRegionYearSettleRepaintTimers,
+  hideRegionYearParentsForRepublic,
+  holdRegionYearParentsHidden,
+  releaseRegionYearZoomHold,
   repaintShownRegionYearLayers,
   scheduleShownRegionYearSettleRepaint,
   setShownRegionYearOpacity,
@@ -32,6 +38,7 @@ const MAP = { id: "map" } as unknown as __esri.Map;
 interface FakeLayer {
   type?: string;
   opacity?: number;
+  visible?: boolean;
   parent?: FakeLayer | null;
   refresh?: jest.Mock;
 }
@@ -299,6 +306,120 @@ describe("region-year-layers", () => {
     test("STIR ids alone are used as-is", () => {
       syncShownRegionYearLayers(syncHost({ state: { selectedFarmerInn: "1" }, _farmerMapUniqueIds: ["x"] }), MAP);
       expect(lastOpts()).toMatchObject({ uniqueIds: ["x"], vh: "" });
+    });
+  });
+
+  describe("zoom hold on the MapImage parent", () => {
+    const parentOf = (visible = true): FakeLayer => ({ type: "map-image", visible });
+    const holdHost = (parent: FakeLayer) =>
+      makeFakeHost({
+        _lastShownRegionYearLayers: [entry({ type: "sublayer", parent })],
+      });
+
+    afterEach(() => jest.useRealTimers());
+
+    test("hides the parent only when the run expects a zoom, and restores on release", () => {
+      const parent = parentOf();
+      const host = holdHost(parent);
+      claimRegionYearZoomHold(host, 1, true);
+      holdRegionYearParentsHidden(host);
+      expect(parent.visible).toBe(false);
+      releaseRegionYearZoomHold(host, 1);
+      expect(parent.visible).toBe(true);
+    });
+
+    test("never hides without a zoom (crop, vegetation)", () => {
+      const parent = parentOf();
+      const host = holdHost(parent);
+      claimRegionYearZoomHold(host, 1, false);
+      holdRegionYearParentsHidden(host);
+      releaseRegionYearZoomHold(host, 1);
+      expect(parent.visible).toBe(true);
+    });
+
+    test("does not reveal a parent the user had hidden", () => {
+      const parent = parentOf(false);
+      const host = holdHost(parent);
+      claimRegionYearZoomHold(host, 1, true);
+      holdRegionYearParentsHidden(host);
+      releaseRegionYearZoomHold(host, 1);
+      expect(parent.visible).toBe(false);
+    });
+
+    test("a newer run owns the hold: the older release is ignored, the newer restores", () => {
+      const parent = parentOf();
+      const host = holdHost(parent);
+      claimRegionYearZoomHold(host, 1, true);
+      holdRegionYearParentsHidden(host);
+      claimRegionYearZoomHold(host, 2, true);
+      releaseRegionYearZoomHold(host, 1);
+      expect(parent.visible).toBe(false);
+      releaseRegionYearZoomHold(host, 2);
+      expect(parent.visible).toBe(true);
+    });
+
+    test("a newer run without zoom still restores parents hidden by the older one", () => {
+      const parent = parentOf();
+      const host = holdHost(parent);
+      claimRegionYearZoomHold(host, 1, true);
+      holdRegionYearParentsHidden(host);
+      claimRegionYearZoomHold(host, 2, false);
+      releaseRegionYearZoomHold(host, 2);
+      expect(parent.visible).toBe(true);
+    });
+
+    test("restores after 4000 ms at the latest", () => {
+      jest.useFakeTimers();
+      const parent = parentOf();
+      const host = holdHost(parent);
+      claimRegionYearZoomHold(host, 1, true);
+      holdRegionYearParentsHidden(host);
+      jest.advanceTimersByTime(3999);
+      expect(parent.visible).toBe(false);
+      jest.advanceTimersByTime(1);
+      expect(parent.visible).toBe(true);
+    });
+
+    test("a settle repaint keeps the parent hidden during the hold", () => {
+      const parent = parentOf();
+      const shown = entry({ type: "sublayer", parent });
+      const host = makeFakeHost({
+        _isMounted: true,
+        state: { activeMapView: mapView(), yil: "2025" },
+        getEffectiveViloyat: () => "A",
+        syncShownRegionYearLayers: () => {
+          parent.visible = true;
+          return [shown];
+        },
+        _lastShownRegionYearLayers: [shown],
+      });
+      claimRegionYearZoomHold(host, 1, true);
+      holdRegionYearParentsHidden(host);
+      repaintShownRegionYearLayers(host, "p");
+      expect(parent.visible).toBe(false);
+      releaseRegionYearZoomHold(host, 1);
+      expect(parent.visible).toBe(true);
+    });
+  });
+
+  describe("hideRegionYearParentsForRepublic", () => {
+    test("hides every region-year MapImage parent and drops a pending hold", () => {
+      const parent: FakeLayer = { type: "map-image", visible: true };
+      const user: FakeLayer = { type: "map-image", visible: false };
+      jest.mocked(collectRegionYearLeafLayers).mockReturnValueOnce([
+        { type: "sublayer", parent },
+        { type: "sublayer", parent },
+        { type: "sublayer", parent: user },
+      ] as never);
+      const host = makeFakeHost({
+        _lastShownRegionYearLayers: [entry({ type: "sublayer", parent })],
+      });
+      claimRegionYearZoomHold(host, 1, true);
+      holdRegionYearParentsHidden(host);
+      hideRegionYearParentsForRepublic(host, MAP);
+      releaseRegionYearZoomHold(host, 1);
+      expect(parent.visible).toBe(false);
+      expect(user.visible).toBe(false);
     });
   });
 });
