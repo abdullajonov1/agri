@@ -1,6 +1,27 @@
 import type { LocalizationHost } from "../../host";
 import { dedupedQueryFeatureCount } from "../../../../../../data/agri-query-gateway";
+import { getTableStats } from "../../../../../../data/agri-table-facts";
 import { debugCatch, agriLog } from "../../localization-log";
+
+const countAcrossLayers = async (
+  host: LocalizationHost,
+  layers: __esri.FeatureLayer[],
+  includeVh: boolean,
+): Promise<number> => {
+  const perLayerCounts = await Promise.all(
+    layers.map(async (featureLayer) => {
+      const whereClause = host.buildWhereForLayer(featureLayer, includeVh);
+      if (!whereClause || whereClause === "1=0") return 0;
+      try {
+        return await dedupedQueryFeatureCount(featureLayer, whereClause);
+      } catch (err) {
+        debugCatch("fetchData:count-failed", err);
+        return 0;
+      }
+    }),
+  );
+  return perLayerCounts.reduce((sum, value) => sum + value, 0);
+};
 
 export const fetchDataWithCurrentState = async (host: LocalizationHost) => {
   if (!host._isMounted || host.state.connectionStatus !== "connected") return;
@@ -28,27 +49,38 @@ export const fetchDataWithCurrentState = async (host: LocalizationHost) => {
       return;
     }
 
-    // Also ask the service for the true total count with this WHERE, independent of page limits.
-    const includeVh = vhSelected && Array.isArray(host._vhMapUniqueIds);
-    const perLayerCounts = await Promise.all(
-      layers.map(async (featureLayer) => {
-        const whereClause = host.buildWhereForLayer(featureLayer, includeVh);
-        if (!whereClause || whereClause === "1=0") return 0;
-        try {
-          return await dedupedQueryFeatureCount(featureLayer, whereClause);
-        } catch (err) {
-          debugCatch("fetchData:count-failed", err);
-          return 0;
-        }
-      }),
-    );
+    // VH ids already answer the count: no query.
+    if (vhSelected && Array.isArray(host._vhMapUniqueIds)) {
+      const ids = host._vhMapUniqueIds;
+      host.setMapNoData(ids.length === 0, "vegetation");
+      host.setState({
+        records: [],
+        totalRecordCount: ids.length,
+        loading: false,
+        error: null,
+      });
+      return;
+    }
+
+    // Shared table facts answer the count for one layer without farmer filter.
+    let factsCount: number | null = null;
+    const hasFarmer = !!String(host.state.selectedFarmerInn || "").trim();
+    if (layers.length === 1 && !hasFarmer) {
+      const stats = await getTableStats({
+        yil: host.state.yil,
+        viloyat: host.getEffectiveViloyat(),
+        tuman: host.state.tuman,
+        turi: host.state.turi,
+        turlar: host.getSelectedTurlar(),
+      });
+      if (!isCurrent()) return;
+      factsCount = stats ? stats.count : null;
+    }
+
+    const totalCountFromService =
+      factsCount ?? (await countAcrossLayers(host, layers, false));
 
     if (!isCurrent()) return;
-
-    const totalCountFromService = perLayerCounts.reduce(
-      (sum, value) => sum + value,
-      0,
-    );
 
     // DEBUG: log polygon counts for current yil / viloyat / tuman / turi selection
     const { yil, viloyat, tuman, turi } = host.state;
