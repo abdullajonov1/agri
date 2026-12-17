@@ -123,6 +123,33 @@ async function getGroupedFeaturesCached(
   return promise;
 }
 
+/**
+ * Generic grouped aggregate (memory + persistent cache + in-flight share +
+ * query slot). One entry point for shared stores such as the table facts.
+ */
+export async function getGroupedStatsCached(opts: {
+  layer: __esri.FeatureLayer;
+  where: string;
+  groupBy: string[];
+  outStatistics: Array<{
+    statisticType: "sum" | "count" | "avg" | "min" | "max";
+    onStatisticField: string;
+    outStatisticFieldName: string;
+  }>;
+}): Promise<AgriStatFeature[]> {
+  const { layer, where, groupBy, outStatistics } = opts;
+  return getGroupedFeaturesCached(
+    layer,
+    {
+      where,
+      groupByFieldsForStatistics: groupBy,
+      outStatistics,
+      returnGeometry: false,
+    },
+    [where, groupBy.map((f) => f.toLowerCase()).join(","), outStatistics],
+  );
+}
+
 export type PieCategoryStatRow = { key: string; value: number };
 
 export async function getPieCategoryStatsCached(opts: {

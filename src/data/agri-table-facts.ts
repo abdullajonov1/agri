@@ -1,0 +1,188 @@
+/**
+ * Shared Agri_table_data facts: ONE grouped query per year + region.
+ * Stats, crop pie and region bars are selected from these rows in memory
+ * (see agri-table-facts-select.ts) instead of each issuing its own query.
+ */
+import { getAgriTableDataLayer } from "../gis/agri-table-data-source";
+import { agroV5Log } from "../gis/agri-debug-log";
+import { wrapStatsWhereWithAccess } from "../controller/agri-where-builder";
+import { makeRegionDistrictKey } from "../filter/localization/geo-keys";
+import { getAgriDashboardBootstrap } from "./agri-bootstrap";
+import { extractGraffYearToken } from "./agri-graff-date";
+import {
+  buildTuriToCropIdMap,
+  buildViloyatToRegionMap,
+  resolveGraffCropIds,
+  resolveGraffDistrictNumber,
+} from "./agri-graff-stats";
+import { getGroupedStatsCached } from "./agri-stats-store";
+import {
+  selectTableStats,
+  type TableFactRow,
+  type TableStats,
+} from "./agri-table-facts-select";
+
+export type TableFactsFilter = {
+  yil: string;
+  viloyat?: string;
+  tuman?: string;
+  turi?: string;
+  turlar?: string[];
+  lockedViloyat?: string;
+};
+
+export type TableScope = {
+  year: string;
+  region: number | null;
+  district: number | null;
+  cropIds: string[];
+};
+
+const YEAR_RE = /^\d{4}$/;
+const NUMERIC_RE = /^\d+$/;
+
+const OUT_STATISTICS = [
+  { statisticType: "sum", onStatisticField: "maydon", outStatisticFieldName: "ha" },
+  { statisticType: "sum", onStatisticField: "yld", outStatisticFieldName: "yld_sum" },
+  { statisticType: "count", onStatisticField: "yld", outStatisticFieldName: "yld_cnt" },
+  { statisticType: "count", onStatisticField: "objectid", outStatisticFieldName: "n" },
+] as const;
+
+type Bootstrap = Awaited<ReturnType<typeof getAgriDashboardBootstrap>>;
+
+function resolveRegion(
+  viloyat: string,
+  viloyatToRegion: Record<string, number>,
+): number | null {
+  if (NUMERIC_RE.test(viloyat)) return Number(viloyat);
+  const key = makeRegionDistrictKey(viloyat);
+  const region = key ? viloyatToRegion[key] : undefined;
+  return region !== undefined && Number.isFinite(region) ? region : null;
+}
+
+function resolveDistrict(
+  viloyat: string,
+  tuman: string,
+  bootstrap: Bootstrap,
+  viloyatToRegion: Record<string, number>,
+): number | null {
+  if (NUMERIC_RE.test(tuman)) return Number(tuman);
+  const district = resolveGraffDistrictNumber(
+    viloyat,
+    tuman,
+    bootstrap.regionDistrictRows || [],
+    viloyatToRegion,
+  );
+  return district !== undefined && Number.isFinite(district) ? district : null;
+}
+
+export async function resolveTableScope(
+  filter: TableFactsFilter,
+): Promise<TableScope | null> {
+  const year = extractGraffYearToken(filter.yil);
+  if (!YEAR_RE.test(year)) return null;
+
+  const bootstrap = await getAgriDashboardBootstrap();
+  const viloyatToRegion = buildViloyatToRegionMap(bootstrap.regionDistrictRows || []);
+  const viloyat = String(filter.lockedViloyat || filter.viloyat || "").trim();
+  const tuman = String(filter.tuman || "").trim();
+  if (tuman && !viloyat) return null;
+
+  const region = viloyat ? resolveRegion(viloyat, viloyatToRegion) : null;
+  if (viloyat && region === null) return null;
+
+  const district = tuman
+    ? resolveDistrict(viloyat, tuman, bootstrap, viloyatToRegion)
+    : null;
+  if (tuman && district === null) return null;
+
+  const { cropIds, unresolved } = resolveGraffCropIds(
+    filter.turlar || [],
+    filter.turi || "",
+    buildTuriToCropIdMap(bootstrap.turiCropRows || []),
+  );
+  if (unresolved.length) return null;
+
+  return { year, region, district, cropIds };
+}
+
+function readAttr(attrs: Record<string, unknown>, field: string): unknown {
+  if (attrs[field] !== undefined) return attrs[field];
+  const wanted = field.toLowerCase();
+  const key = Object.keys(attrs).find((k) => k.toLowerCase() === wanted);
+  return key === undefined ? undefined : attrs[key];
+}
+
+function readNum(attrs: Record<string, unknown>, field: string): number {
+  const n = Number(readAttr(attrs, field) ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function readCode(attrs: Record<string, unknown>, field: string): number | null {
+  const raw = readAttr(attrs, field);
+  if (raw == null || String(raw).trim() === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+function toFactRow(
+  attrs: Record<string, unknown>,
+  region: number | null,
+): TableFactRow {
+  return {
+    region: region ?? readCode(attrs, "region"),
+    viloyat: String(readAttr(attrs, "viloyat") ?? ""),
+    district: readCode(attrs, "district"),
+    tuman: String(readAttr(attrs, "tuman") ?? ""),
+    cropId: String(readAttr(attrs, "crop_id") ?? ""),
+    ha: readNum(attrs, "ha"),
+    yieldSum: readNum(attrs, "yld_sum"),
+    yieldCount: readNum(attrs, "yld_cnt"),
+    count: readNum(attrs, "n"),
+  };
+}
+
+export async function getTableFacts(
+  year: string,
+  region: number | null,
+  opts: { lockedViloyat?: string } = {},
+): Promise<TableFactRow[]> {
+  const base =
+    `yil = '${year}'` + (region === null ? "" : ` AND region = '${region}'`);
+  const where = wrapStatsWhereWithAccess(base, Boolean(opts.lockedViloyat));
+  if (where === "1=0") return [];
+
+  const { layer } = await getAgriTableDataLayer();
+  const feats = await getGroupedStatsCached({
+    layer,
+    where,
+    groupBy:
+      region === null
+        ? ["region", "viloyat", "crop_id"]
+        : ["district", "tuman", "crop_id"],
+    outStatistics: OUT_STATISTICS.map((s) => ({ ...s })),
+  });
+  return feats.map((f) => toFactRow(f.attributes ?? {}, region));
+}
+
+export async function getTableStats(
+  filter: TableFactsFilter,
+): Promise<(TableStats & { scope: TableScope; rows: TableFactRow[] }) | null> {
+  try {
+    const scope = await resolveTableScope(filter);
+    if (!scope) return null;
+    const rows = await getTableFacts(scope.year, scope.region, {
+      lockedViloyat: filter.lockedViloyat,
+    });
+    const stats = selectTableStats(rows, {
+      district: scope.district,
+      cropIds: scope.cropIds,
+    });
+    return { ...stats, scope, rows };
+  } catch (e: unknown) {
+    agroV5Log("table-facts:error", {
+      message: e instanceof Error ? e.message : String(e),
+    });
+    return null;
+  }
+}
