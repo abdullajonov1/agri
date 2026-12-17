@@ -62,7 +62,6 @@ import {
   prefetchVhStatusUniqueIds,
   publishVhBarPartial,
   resolveVhMapUniqueIds,
-  resolveVhRegionChartUniqueIdsBackground,
   setVhUniqueIdCacheEntry,
 } from "./components/VhBar/vh-bar-service";
 import {
@@ -516,9 +515,6 @@ export default class AgriLocalization
 
   resolveVhMapUniqueIds = (isCurrent?: () => boolean): Promise<string[] | null> =>
     resolveVhMapUniqueIds(this.host, isCurrent);
-
-  resolveVhRegionChartUniqueIdsBackground = (resolveGen: number, params: { status: string; regionNum: number; cropIds: string[]; ndviDate: string; vhCategory: string; }, isCurrent?: () => boolean): Promise<void> =>
-    resolveVhRegionChartUniqueIdsBackground(this.host, resolveGen, params, isCurrent);
 
   syncShownRegionYearLayers = (map: __esri.Map | null | undefined): ShownRegionYearLayer[] =>
     syncShownRegionYearLayers(this.host, map);

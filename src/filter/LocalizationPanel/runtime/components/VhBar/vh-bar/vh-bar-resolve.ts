@@ -179,22 +179,6 @@ export const resolveVhMapUniqueIds = async (
     let ids: string[] = [];
     let ndviDate = dateCandidates[0];
 
-    // Start viloyat-wide Region fetch in parallel with the map-scoped query
-    // (same first candidate date). Map path never awaits this — if it finishes
-    // first, the cache is warm and the first broadcast already has Region ids.
-    let parallelRegionPromise: Promise<string[]> | null = null;
-    if (districtNum != null && Number.isFinite(districtNum)) {
-      parallelRegionPromise = fetchIdsForCrops(
-        cropIdsForUniqueIds,
-        dateCandidates[0],
-        undefined,
-      );
-      // The branches below may never await this promise (cache hit / date
-      // mismatch). Attach a no-op handler so a failed viloyat-wide fetch
-      // cannot surface as an unhandled rejection.
-      parallelRegionPromise.catch((): void => undefined);
-    }
-
     for (const candidate of dateCandidates) {
       ids = await fetchIdsForCrops(cropIdsForUniqueIds, candidate, districtNum);
       if (!stillOk()) {
@@ -289,96 +273,9 @@ export const resolveVhMapUniqueIds = async (
     host._vhMapUniqueIds = ids;
     host._vhUniqueIdsCropScoped = usedCropScopedIds;
 
-    // Region chart: same VH(+crop)/date, but never district-scoped.
-    // When a tuman is selected, do NOT block map paint on the viloyat-wide
-    // fetch — use cache / parallel result if ready, otherwise finish in
-    // background and rebroadcast (AgriRegion keeps loader while ids are null).
-    const regionCropIds = usedCropScopedIds ? cropIdsForUniqueIds : [];
-    let regionChartIds: string[] | null = ids;
-    let regionChartPending = false;
-    if (districtNum != null && Number.isFinite(districtNum)) {
-      const regionCacheKey = buildVhUniqueIdCacheKey({
-        status,
-        ndviDate,
-        regionNum,
-        districtNum: undefined,
-        cropIds: regionCropIds,
-      });
-      const cachedRegion = host._vhUniqueIdCache[regionCacheKey];
-      const parallelMatchesDate =
-        ndviDate === dateCandidates[0] &&
-        usedCropScopedIds === (cropIdsForUniqueIds.length > 0);
-      if (cachedRegion) {
-        regionChartIds = cachedRegion;
-        host._vhRegionChartUniqueIds = cachedRegion;
-      } else if (parallelRegionPromise && parallelMatchesDate) {
-        regionChartIds = null;
-        regionChartPending = true;
-        host._vhRegionChartUniqueIds = null;
-        void parallelRegionPromise
-          .then((regionIds) => {
-            if (
-              !host._isMounted ||
-              gen !== host._vhResolveGen ||
-              (isCurrent && !isCurrent()) ||
-              !String(host.state.vh || "").trim()
-            ) {
-              return;
-            }
-            host.setVhUniqueIdCacheEntry(regionCacheKey, regionIds);
-            host._vhRegionChartUniqueIds = regionIds;
-            agriLog(
-              "vhRegionChartUniqueIds:parallel-resolved",
-              {
-                vhCategory,
-                status,
-                ndviDate,
-                regionNum,
-                cropCount: regionCropIds.length,
-                count: regionIds.length,
-              },
-            );
-            host._reuseVhBarDataOnNextBroadcast = true;
-            host.broadcastFilterState();
-          })
-          .catch((e: unknown) => {
-            if (
-              !host._isMounted ||
-              gen !== host._vhResolveGen ||
-              (isCurrent && !isCurrent())
-            ) {
-              return;
-            }
-            agriLog(
-              "vhRegionChartUniqueIds:parallel-FAILED",
-              {
-                vhCategory,
-                error: errorMessage(e),
-              },
-            );
-            host._vhRegionChartUniqueIds = [];
-            host._reuseVhBarDataOnNextBroadcast = true;
-            host.broadcastFilterState();
-          });
-      } else {
-        regionChartIds = null;
-        regionChartPending = true;
-        host._vhRegionChartUniqueIds = null;
-        void host.resolveVhRegionChartUniqueIdsBackground(
-          gen,
-          {
-            status,
-            regionNum,
-            cropIds: regionCropIds,
-            ndviDate,
-            vhCategory,
-          },
-          isCurrent,
-        );
-      }
-    } else {
-      host._vhRegionChartUniqueIds = ids;
-    }
+    // Region chart ids are only meaningful viloyat-wide; with a district
+    // selected nothing reads them, so they are not fetched.
+    host._vhRegionChartUniqueIds = districtNum == null ? ids : null;
 
     agriLog("vhMapUniqueIds:resolved", {
       vhCategory,
@@ -394,10 +291,6 @@ export const resolveVhMapUniqueIds = async (
       filterVhBarByCrop: chartFlags.filterVhBarByCrop,
       chartDimOrder: host._chartDimOrder.slice(),
       count: ids.length,
-      regionChartCount: Array.isArray(regionChartIds)
-        ? regionChartIds.length
-        : null,
-      regionChartPending,
       triedDates: dateCandidates.length,
       sampleMapIds: ids.slice(0, 3),
     });

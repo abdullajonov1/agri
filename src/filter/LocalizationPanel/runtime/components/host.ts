@@ -196,17 +196,6 @@ export interface LocalizationHost {
   zoomToSelectedDistrict: (
     view: __esri.MapView | __esri.SceneView,
   ) => Promise<boolean>;
-  resolveVhRegionChartUniqueIdsBackground: (
-    resolveGen: number,
-    params: {
-      status: string;
-      regionNum: number;
-      cropIds: string[];
-      ndviDate: string;
-      vhCategory: string;
-    },
-    isCurrent?: () => boolean,
-  ) => Promise<void>;
   _dataSourceInfoDebounceTimer: TimerHandle | null;
   _dsOnlyRetryCount: number;
   _dsOnlyRetryTimer: ReturnType<typeof setTimeout> | null;

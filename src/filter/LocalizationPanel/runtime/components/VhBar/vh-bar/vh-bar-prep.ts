@@ -283,13 +283,11 @@ export const isVhMapUniqueIdCacheWarm = (host: LocalizationHost): boolean => {
   return !!key && Array.isArray(host._vhUniqueIdCache[key]);
 };
 /**
- * Warm the uniqueid cache for every VH status on the chart's working date.
- * Prefetches map scope (optional district) AND viloyat-wide (no district) so
- * AgriRegion's background resolve is usually a cache hit on VH click.
+ * Warm the uniqueid cache for the SELECTED VH status on the chart's working
+ * date, in the current scope only (district when set, else viloyat).
  *
  * Only runs while a VH bucket is already selected — geography-only viloyat
- * select must not page 4× status uniqueid chains in the background (~dozens
- * of PBF queries that never get used until the user clicks VH).
+ * select must not query status uniqueid chains in the background.
  */
 export const prefetchVhStatusUniqueIds = (host: LocalizationHost, ndviDate: string): void => {
   const date = String(ndviDate || "").trim();
@@ -322,37 +320,32 @@ export const prefetchVhStatusUniqueIds = (host: LocalizationHost, ndviDate: stri
     : undefined;
 
   const cropIds = host.getCropIdsForVhUniqueIdScope();
-  // Map scope (+ district when set) and always viloyat-wide for Region bars.
-  const districtScopes: Array<number | undefined> =
-    districtNum != null && Number.isFinite(districtNum)
-      ? [districtNum, undefined]
-      : [undefined];
-
-  for (const status of Object.values(VH_TO_NDVI_STATUS)) {
-    for (const districtScope of districtScopes) {
-      const cacheKey = buildVhUniqueIdCacheKey({
-        status,
-        ndviDate: date,
-        regionNum,
-        districtNum: districtScope,
-        cropIds,
-      });
-      if (host._vhUniqueIdCache[cacheKey]) continue;
-      void queryVegetationUniqueIdsForStatus({
-        region: regionNum,
-        district: districtScope,
-        date,
-        ndviStatus: status,
-        cropIds: cropIds.length ? cropIds : undefined,
-        useYearSummary: isVhYearSummaryScope(host),
-      })
-        .then((ids) => {
-          if (!host._isMounted) return;
-          host.setVhUniqueIdCacheEntry(cacheKey, ids);
-        })
-        .catch(() => {
-          /* prefetch is best-effort */
-        });
-    }
-  }
+  const vhCategory = host.normalizeApos(String(host.state.vh || "")).trim();
+  const status = VH_TO_NDVI_STATUS[vhCategory];
+  if (!status) return;
+  const districtScope =
+    districtNum != null && Number.isFinite(districtNum) ? districtNum : undefined;
+  const cacheKey = buildVhUniqueIdCacheKey({
+    status,
+    ndviDate: date,
+    regionNum,
+    districtNum: districtScope,
+    cropIds,
+  });
+  if (host._vhUniqueIdCache[cacheKey]) return;
+  void queryVegetationUniqueIdsForStatus({
+    region: regionNum,
+    district: districtScope,
+    date,
+    ndviStatus: status,
+    cropIds: cropIds.length ? cropIds : undefined,
+    useYearSummary: isVhYearSummaryScope(host),
+  })
+    .then((ids) => {
+      if (!host._isMounted) return;
+      host.setVhUniqueIdCacheEntry(cacheKey, ids);
+    })
+    .catch(() => {
+      /* prefetch is best-effort */
+    });
 };
