@@ -1,7 +1,7 @@
 /**
  * Drawing side of the admin borders: outline / label symbols, view.graphics
- * district strokes, the client label FeatureLayer, the live Tuman_chegara
- * FeatureLayer and the outline GraphicsLayers.
+ * district strokes, the client label FeatureLayer and the outline
+ * GraphicsLayers.
  */
 import type FeatureLayer from "esri/layers/FeatureLayer";
 import type GraphicsLayer from "esri/layers/GraphicsLayer";
@@ -9,7 +9,6 @@ import type Graphic from "esri/Graphic";
 import type Geometry from "esri/geometry/Geometry";
 import type EsriMap from "esri/Map";
 import type Layer from "esri/layers/Layer";
-import { getQueryUrl } from "../feature-layer/query-cache";
 import type { AgriAttributes } from "../agri-layer-types";
 import type { AdminBoundaryView } from "./boundary-modules";
 
@@ -17,8 +16,6 @@ export const AGRI_REGION_BOUNDARY_LAYER_ID = "agri-region-boundary";
 export const AGRI_DISTRICT_BOUNDARY_LAYER_ID = "agri-district-boundary";
 /** Client-side FeatureLayer (source graphics) — reliable labels above MapImage. */
 export const AGRI_DISTRICT_LABEL_LAYER_ID = "agri-district-label-fl";
-/** Live FeatureServer layer id (Evapo-style — labels via labelingInfo). */
-export const AGRI_DISTRICT_FS_LAYER_ID = "agri-district-fs-border";
 /** Tag on view.graphics so we can clear district overlays that sit above MapImage. */
 export const AGRI_DISTRICT_VIEW_GRAPHIC_TAG = "agri-admin-district";
 
@@ -311,92 +308,10 @@ export function clearDistrictLabelFeatureLayer(map: EsriMap | null | undefined):
   removeLayerSafely(map, findLayerById(map, AGRI_DISTRICT_LABEL_LAYER_ID));
 }
 
-export function buildDistrictLabelingInfo(
-  labelField: string,
-): __esri.LabelClassProperties[] {
-  const field = String(labelField || "label")
-    .trim()
-    .replace(/"/g, "");
-  const safe = field || "label";
-  return [
-    {
-      labelExpressionInfo: { expression: `$feature["${safe}"]` },
-      labelPlacement: "always-horizontal",
-      symbol: LABEL_TEXT_SYMBOL,
-      minScale: 0,
-      maxScale: 0,
-    },
-  ];
-}
-
-/** Comparable service URL: esri moves a trailing `/N` into `layerId`. */
-const comparableUrl = (layer: { url?: unknown; layerId?: unknown }): string =>
-  getQueryUrl(layer as Parameters<typeof getQueryUrl>[0]).replace(/\/query$/, "");
-
-export function ensureDistrictFsBorderLayer(
-  map: EsriMap,
-  FeatureLayerClass: typeof FeatureLayer,
-  url: string,
-  visible: boolean,
-): FeatureLayer | null {
-  let layer = findLayerById<FeatureLayer>(map, AGRI_DISTRICT_FS_LAYER_ID);
-  if (layer && comparableUrl(layer) !== comparableUrl({ url })) {
-    removeLayerSafely(map, layer);
-    layer = null;
-  }
-  if (layer) {
-    try {
-      layer.visible = visible;
-    } catch {
-      /* layer destroyed — next sync recreates it */
-    }
-    return layer;
-  }
-  const created = new FeatureLayerClass({
-    id: AGRI_DISTRICT_FS_LAYER_ID,
-    title: "Agri district borders",
-    url,
-    listMode: "hide",
-    legendEnabled: false,
-    popupEnabled: false,
-    outFields: ["*"],
-    visible,
-    opacity: 1,
-    definitionExpression: "1=0",
-    labelingInfo: [],
-    labelsVisible: true,
-    renderer: districtRenderer(),
-  });
-  try {
-    map.add(created);
-  } catch {
-    return null;
-  }
-  return created;
-}
-
-export function clearDistrictFsBorderLayer(map: EsriMap | null | undefined): void {
-  if (!map) return;
-  const existing = findLayerById<FeatureLayer>(map, AGRI_DISTRICT_FS_LAYER_ID);
-  if (!existing) return;
-  try {
-    existing.visible = false;
-    existing.definitionExpression = "1=0";
-  } catch {
-    /* layer destroyed — removal below still runs */
-  }
-  removeLayerSafely(map, existing);
-}
-
 function removeLegacyFeatureBoundaryLayers(map: EsriMap, urlHint: string): void {
   if (!map?.layers || !urlHint) return;
   for (const layer of map.layers.toArray?.() || []) {
-    if (
-      layer?.id === AGRI_DISTRICT_FS_LAYER_ID ||
-      layer?.id === AGRI_DISTRICT_LABEL_LAYER_ID
-    ) {
-      continue;
-    }
+    if (layer?.id === AGRI_DISTRICT_LABEL_LAYER_ID) continue;
     const type = String(layer?.type || "").toLowerCase();
     const url = String((layer as Layer & { url?: string | null }).url || "");
     if (type === "feature" && url.includes(urlHint)) {

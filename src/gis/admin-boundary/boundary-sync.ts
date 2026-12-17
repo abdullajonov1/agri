@@ -23,20 +23,28 @@ import {
 import {
   AGRI_DISTRICT_BOUNDARY_LAYER_ID,
   AGRI_REGION_BOUNDARY_LAYER_ID,
-  clearDistrictFsBorderLayer,
   clearDistrictLabelFeatureLayer,
   clearDistrictViewGraphics,
   ensureOutlineLayer,
   findLayerById,
   hideLayer,
 } from "./boundary-graphics";
-import { queryLayerExtentOnly } from "./boundary-outline-query";
+import {
+  extentFromFeatures,
+  findLoadedDistrictFeatures,
+  queryLayerExtentOnly,
+} from "./boundary-outline-query";
 import {
   readAgriAdminBordersVisible,
   writeAgriAdminBordersVisible,
 } from "./boundary-preference";
 import { boundaryErrorText } from "./boundary-error";
-import type { AgriAdminBoundarySyncResult } from "./boundary-sync-context";
+import {
+  type AgriAdminBoundarySyncResult,
+  type BoundarySyncContext,
+  beginSyncRun,
+  invalidateSyncRuns,
+} from "./boundary-sync-context";
 import { syncSingleDistrict } from "./boundary-sync-district";
 import { syncRegionWithDistricts } from "./boundary-sync-region";
 
@@ -54,6 +62,10 @@ async function queryDistrictExtentOnly(
   for (const url of getDistrictLayerUrlCandidates()) {
     try {
       const districtQueryLayer = await getDetachedQueryLayer(FeatureLayerClass, url);
+      // Already loaded with the viloyat overview: no request at all.
+      const loaded = await findLoadedDistrictFeatures(districtQueryLayer, target);
+      const loadedExtent = loaded ? extentFromFeatures(loaded) : null;
+      if (isValidMapExtent(loadedExtent)) return loadedExtent;
       const attempts = buildSingleDistrictAttempts(districtQueryLayer, target);
       for (const attempt of attempts) {
         const extent = await queryLayerExtentOnly(districtQueryLayer, attempt.where);
@@ -141,6 +153,7 @@ export async function syncAgriAdminBoundaries(
   if (!map || !view) return { extent: null, level: "none" };
 
   rememberSelection(selection);
+  const isStale = beginSyncRun(map);
 
   const bordersVisible = readAgriAdminBordersVisible();
   const viloyat = canonicalViloyat(selection);
@@ -169,7 +182,8 @@ export async function syncAgriAdminBoundaries(
     // Do NOT eagerly load Hosted/district here — it often 500s and would abort
     // the whole sync before Tuman_chegara (first candidate) is tried.
 
-    const ctx = {
+    const ctx: BoundarySyncContext = {
+      isStale,
       view,
       map,
       modules,
@@ -183,12 +197,12 @@ export async function syncAgriAdminBoundaries(
       parentCod,
       districtCode,
     };
+    if (isStale()) return { extent: null, level: "none" };
     if (tuman) return await syncSingleDistrict(ctx);
     if (viloyat || parentCod != null) return await syncRegionWithDistricts(ctx);
 
     hideLayer(regionOutline);
     hideLayer(districtOutline);
-    clearDistrictFsBorderLayer(map);
     clearDistrictLabelFeatureLayer(map);
     clearDistrictViewGraphics(view);
     return { extent: null, level: "none" };
@@ -213,7 +227,7 @@ export async function setAgriAdminBordersVisible(
     clearDistrictViewGraphics(view);
     const map = view.map;
     if (!map) return;
-    clearDistrictFsBorderLayer(map);
+    invalidateSyncRuns(map);
     clearDistrictLabelFeatureLayer(map);
     for (const layer of [
       findLayerById(map, AGRI_REGION_BOUNDARY_LAYER_ID),
@@ -239,7 +253,7 @@ export async function clearAgriAdminBoundaries(
   clearDistrictViewGraphics(view);
   const map = view?.map;
   if (!map) return;
-  clearDistrictFsBorderLayer(map);
+  invalidateSyncRuns(map);
   clearDistrictLabelFeatureLayer(map);
   hideLayer(findLayerById(map, AGRI_REGION_BOUNDARY_LAYER_ID));
   hideLayer(findLayerById(map, AGRI_DISTRICT_BOUNDARY_LAYER_ID));

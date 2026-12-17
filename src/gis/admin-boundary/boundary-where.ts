@@ -430,6 +430,39 @@ export function filterDistrictFeaturesToViloyat<
   return filtered;
 }
 
+function hasSoatoEqualTo(attrs: AgriAttributes, code: number): boolean {
+  const getAttr = attributeReader(attrs);
+  return DISTRICT_SOATO_FIELDS.some((key) => {
+    const raw = getAttr(key);
+    return raw != null && raw !== "" && Number(raw) === code;
+  });
+}
+
+/**
+ * Pick the already loaded polygon(s) of one district out of its viloyat's
+ * features: numeric soato first, else the tuman name (with its variants).
+ */
+export function pickDistrictFeatures<
+  T extends { attributes?: AgriAttributes | null },
+>(features: T[], target: { districtCode: string | null; tuman: string }): T[] {
+  const code = Number(target.districtCode);
+  if (target.districtCode && Number.isFinite(code)) {
+    const byCode = features.filter(
+      (f) => f?.attributes && hasSoatoEqualTo(f.attributes, code),
+    );
+    if (byCode.length) return byCode;
+  }
+  const tuman = String(target.tuman ?? "").trim();
+  if (!tuman || /^\d+$/.test(tuman)) return [];
+  const names = new Set(
+    expandDistrictNameVariants([tuman]).map((n) => normalizeApos(n).toLowerCase()),
+  );
+  const nameKeys = [...DISTRICT_LABEL_FIELD_PREF, ...DISTRICT_NAME_FIELDS];
+  return features.filter(
+    (f) => f?.attributes && matchesAnyName(attributeReader(f.attributes), nameKeys, names, true),
+  );
+}
+
 /**
  * Max districts we ever expect for one viloyat (guards against 1=1 / spatial).
  * Border services also carry city polygons (Guliston, Yangiyer, Shirin) that

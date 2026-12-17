@@ -1,6 +1,6 @@
 /**
  * Viloyat overview sync: region outline plus every district of that viloyat
- * (live FeatureLayer first, then typed-WHERE / spatial query fallbacks).
+ * drawn from ONE generalized query per viloyat (typed-WHERE / spatial fallbacks).
  */
 import type FeatureLayer from "esri/layers/FeatureLayer";
 import type Geometry from "esri/geometry/Geometry";
@@ -14,7 +14,6 @@ import {
   resolveRegionWhere,
 } from "./boundary-where";
 import {
-  AGRI_DISTRICT_FS_LAYER_ID,
   AGRI_DISTRICT_LABEL_LAYER_ID,
   bringToFront,
   clearDistrictLabelFeatureLayer,
@@ -23,12 +22,14 @@ import {
   findLayerById,
 } from "./boundary-graphics";
 import { type SpatialRelationship, queryAndDrawOutline } from "./boundary-outline-query";
-import { syncDistrictsViaMapFeatureLayer } from "./boundary-fs-sync";
 import { boundaryErrorText } from "./boundary-error";
 import type {
   AgriAdminBoundarySyncResult,
   BoundarySyncContext,
 } from "./boundary-sync-context";
+
+/** Map units: keeps a viloyat's districts at 100-250 KB with no visible change. */
+const DISTRICT_OVERVIEW_MAX_ALLOWABLE_OFFSET = 5;
 
 /** Mutable bookkeeping of which strategy drew the districts (for logs). */
 interface DistrictDrawState {
@@ -80,8 +81,11 @@ async function tryDrawDistricts(
     geometry: geometry || null,
     spatialRelationship,
     viloyatFilter: filter,
+    maxAllowableOffset: DISTRICT_OVERVIEW_MAX_ALLOWABLE_OFFSET,
+    labelLayerOnly: true,
+    isStale: ctx.isStale,
   });
-  if (drawn.featureCount <= 0) return false;
+  if (ctx.isStale() || drawn.featureCount <= 0) return false;
   // Guard against neighbor spill from spatial queries.
   if (drawn.featureCount > maxDistrictsForViloyat(filter.districtCodes)) {
     agroV5Log(
@@ -109,7 +113,7 @@ async function drawDistrictsViaQuery(
   regionGeometry: Geometry | null,
 ): Promise<void> {
   for (const url of getDistrictLayerUrlCandidates()) {
-    if (state.featureCount > 0) break;
+    if (state.featureCount > 0 || ctx.isStale()) break;
     let queryLayer: FeatureLayer;
     try {
       queryLayer = await getDetachedQueryLayer(ctx.modules.FeatureLayer, url);
@@ -127,6 +131,7 @@ async function drawDistrictsViaQuery(
       if (await tryDrawDistricts(ctx, filter, state, { queryLayer, ...attempt })) {
         return;
       }
+      if (ctx.isStale()) return;
     }
 
     // Last resort: districts fully inside the viloyat polygon — still
@@ -158,7 +163,6 @@ function logRegionDistricts(
   ctx: BoundarySyncContext,
   filter: ViloyatDistrictFilter,
   state: DistrictDrawState,
-  fsCount: number,
 ): void {
   const { districtNames, districtCodes } = filter;
   agroV5Log(
@@ -174,7 +178,6 @@ function logRegionDistricts(
       nameSample: districtNames.slice(0, 5),
       districtFeatureCount: state.featureCount,
       bordersVisible: ctx.bordersVisible,
-      fsCount,
       viewGraphicsCount: countDistrictViewGraphics(ctx.view),
     },
     "tuman",
@@ -185,7 +188,6 @@ function logRegionDistricts(
     console.warn("[AgroV5 admin-boundary]", {
       mode: state.mode,
       districtFeatureCount: state.featureCount,
-      fsCount,
       nameCount: districtNames.length,
       codeCount: districtCodes.length,
       url: state.url,
@@ -208,6 +210,7 @@ export async function syncRegionWithDistricts(
     view: ctx.view,
     outlineWidth: 2.4,
     bordersVisible,
+    isStale: ctx.isStale,
   });
 
   const filter: ViloyatDistrictFilter = {
@@ -219,38 +222,21 @@ export async function syncRegionWithDistricts(
       : [],
   };
 
+  const extent = isValidMapExtent(regionDrawn.extent) ? regionDrawn.extent : null;
+  if (ctx.isStale()) return { extent, level: "region" };
+
   // Reset previous district overlays before redrawing.
   resetDistrictOverlays(ctx);
 
-  // 1) Evapo-style: live FeatureServer layer + labelingInfo (best labels).
-  const fsSync = await syncDistrictsViaMapFeatureLayer({
-    map,
-    FeatureLayer: modules.FeatureLayer,
-    bordersVisible,
-    ...filter,
-  });
+  const state: DistrictDrawState = { featureCount: 0, mode: "none", field: null, url: "" };
+  await drawDistrictsViaQuery(ctx, filter, state, regionDrawn.firstGeometry);
+  if (ctx.isStale()) return { extent, level: "region" };
 
-  const state: DistrictDrawState = {
-    featureCount: fsSync.count,
-    mode: fsSync.mode,
-    field: fsSync.field,
-    url: fsSync.url,
-  };
-
-  // 2) Query fallback.
-  if (state.featureCount <= 0) {
-    await drawDistrictsViaQuery(ctx, filter, state, regionDrawn.firstGeometry);
-  }
-
-  logRegionDistricts(ctx, filter, state, fsSync.count);
+  logRegionDistricts(ctx, filter, state);
   if (bordersVisible) {
-    bringToFront(map, findLayerById(map, AGRI_DISTRICT_FS_LAYER_ID));
     bringToFront(map, findLayerById(map, AGRI_DISTRICT_LABEL_LAYER_ID));
     bringToFront(map, ctx.districtOutline);
     bringToFront(map, ctx.regionOutline);
   }
-  return {
-    extent: isValidMapExtent(regionDrawn.extent) ? regionDrawn.extent : null,
-    level: "region",
-  };
+  return { extent, level: "region" };
 }

@@ -15,14 +15,18 @@ import { buildSingleDistrictAttempts, resolveDistrictWhere } from "./boundary-wh
 import {
   AGRI_DISTRICT_LABEL_LAYER_ID,
   bringToFront,
-  clearDistrictFsBorderLayer,
   clearDistrictLabelFeatureLayer,
   clearDistrictViewGraphics,
   findLayerById,
   hideLayer,
 } from "./boundary-graphics";
-import { queryAndDrawOutline } from "./boundary-outline-query";
+import {
+  drawLoadedOutline,
+  findLoadedDistrictFeatures,
+  queryAndDrawOutline,
+} from "./boundary-outline-query";
 import { boundaryErrorText } from "./boundary-error";
+import type { OutlineQueryOptions } from "./boundary-outline-query";
 import type {
   AgriAdminBoundarySyncResult,
   BoundarySyncContext,
@@ -42,12 +46,12 @@ const NOTHING_DRAWN: SingleDistrictDraw = {
   url: "",
 };
 
-function drawDistrictWhere(
+function districtDrawOptions(
   ctx: BoundarySyncContext,
   queryLayer: FeatureLayer,
   where: string,
-): ReturnType<typeof queryAndDrawOutline> {
-  return queryAndDrawOutline({
+): OutlineQueryOptions {
+  return {
     queryLayer,
     outlineLayer: ctx.districtOutline,
     Graphic: ctx.modules.Graphic,
@@ -58,7 +62,37 @@ function drawDistrictWhere(
     bordersVisible: ctx.bordersVisible,
     withLabels: true,
     districtStyle: true,
+    isStale: ctx.isStale,
+  };
+}
+
+function drawDistrictWhere(
+  ctx: BoundarySyncContext,
+  queryLayer: FeatureLayer,
+  where: string,
+): ReturnType<typeof queryAndDrawOutline> {
+  return queryAndDrawOutline(districtDrawOptions(ctx, queryLayer, where));
+}
+
+/** The viloyat overview already holds this district: draw it, no request. */
+async function drawFromLoadedViloyat(
+  ctx: BoundarySyncContext,
+  queryLayer: FeatureLayer,
+  url: string,
+): Promise<SingleDistrictDraw | null> {
+  const loaded = await findLoadedDistrictFeatures(queryLayer, {
+    parentCod: ctx.parentCod,
+    districtCode: ctx.districtCode,
+    tuman: ctx.tuman,
   });
+  if (!loaded || ctx.isStale()) return null;
+  const result = drawLoadedOutline(districtDrawOptions(ctx, queryLayer, ""), loaded);
+  return {
+    extent: result.extent,
+    featureCount: result.featureCount,
+    mode: "loaded-viloyat",
+    url,
+  };
 }
 
 /**
@@ -69,6 +103,7 @@ async function drawViaCandidateServices(
   ctx: BoundarySyncContext,
 ): Promise<SingleDistrictDraw> {
   for (const url of getDistrictLayerUrlCandidates()) {
+    if (ctx.isStale()) return NOTHING_DRAWN;
     let queryLayer: FeatureLayer;
     try {
       queryLayer = await getDetachedQueryLayer(ctx.modules.FeatureLayer, url);
@@ -80,6 +115,9 @@ async function drawViaCandidateServices(
       );
       continue;
     }
+    const loaded = await drawFromLoadedViloyat(ctx, queryLayer, url);
+    if (loaded) return loaded;
+    if (ctx.isStale()) return NOTHING_DRAWN;
     const attempts = buildSingleDistrictAttempts(queryLayer, {
       tuman: ctx.tuman,
       districtCode: ctx.districtCode,
@@ -88,6 +126,7 @@ async function drawViaCandidateServices(
     });
     for (const attempt of attempts) {
       const result = await drawDistrictWhere(ctx, queryLayer, attempt.where);
+      if (ctx.isStale()) return NOTHING_DRAWN;
       if (result.featureCount > 0) {
         return {
           extent: result.extent,
@@ -138,13 +177,13 @@ export async function syncSingleDistrict(
   ctx: BoundarySyncContext,
 ): Promise<AgriAdminBoundarySyncResult> {
   const { map, view } = ctx;
+  if (ctx.isStale()) return { extent: null, level: "district" };
   hideLayer(ctx.regionOutline);
-  clearDistrictFsBorderLayer(map);
   clearDistrictLabelFeatureLayer(map);
   clearDistrictViewGraphics(view);
 
   let drawn = await drawViaCandidateServices(ctx);
-  if (drawn.featureCount <= 0) {
+  if (drawn.featureCount <= 0 && !ctx.isStale()) {
     drawn = (await drawViaLegacyDistrictWhere(ctx)) || drawn;
   }
 
@@ -161,7 +200,7 @@ export async function syncSingleDistrict(
     "tuman",
   );
 
-  if (ctx.bordersVisible) {
+  if (ctx.bordersVisible && !ctx.isStale()) {
     bringToFront(map, findLayerById(map, AGRI_DISTRICT_LABEL_LAYER_ID));
     bringToFront(map, ctx.districtOutline);
   }

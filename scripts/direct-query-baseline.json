@@ -7,7 +7,6 @@
   "src/filter/LocalizationPanel/runtime/components/Toolbar/report-export/query-helpers.ts": 1,
   "src/filter/LocalizationPanel/runtime/components/Toolbar/report-export/query-stats.ts": 1,
   "src/filter/LocalizationPanel/runtime/components/VhBar/vh-bar/vh-bar-load.ts": 1,
-  "src/gis/admin-boundary/boundary-fs-sync.ts": 1,
   "src/gis/admin-boundary/boundary-outline-query.ts": 3,
   "src/gis/agri-table-catalog.ts": 1,
   "src/gis/agri-table-data-source.ts": 5,

@@ -12,7 +12,7 @@ import { isValidMapExtent } from "../feature-layer-data";
 import { agroV5Log } from "../agri-debug-log";
 import { DISTRICT_LABEL_FIELD_PREF, pickField } from "./boundary-fields";
 import type { ViloyatDistrictFilter } from "./boundary-where";
-import { filterDistrictFeaturesToViloyat } from "./boundary-where";
+import { filterDistrictFeaturesToViloyat, pickDistrictFeatures } from "./boundary-where";
 import type { AdminBoundaryView } from "./boundary-modules";
 import { boundaryErrorText } from "./boundary-error";
 import {
@@ -53,6 +53,12 @@ export interface OutlineQueryOptions {
   spatialRelationship?: SpatialRelationship;
   /** When set, drop features that do not belong to this viloyat. */
   viloyatFilter?: ViloyatDistrictFilter | null;
+  /** Generalize geometries (map units) — smaller payload for overviews. */
+  maxAllowableOffset?: number;
+  /** District overview: draw only the client label FeatureLayer (stroke + labels). */
+  labelLayerOnly?: boolean;
+  /** Checked after the query: a superseded run computes its extent but draws nothing. */
+  isStale?: () => boolean;
 }
 
 export interface OutlineQueryResult {
@@ -70,13 +76,15 @@ interface PagedQueryOptions {
   outFields: string[];
   geometry: Geometry | null;
   spatialRelationship: SpatialRelationship;
+  maxAllowableOffset?: number;
 }
 
 async function queryAllPages(
   opts: PagedQueryOptions,
-  maxAllowableOffset?: number,
+  offsetOverride?: number,
 ): Promise<Graphic[]> {
   const { queryLayer, where, outFields, geometry, spatialRelationship } = opts;
+  const maxAllowableOffset = offsetOverride ?? opts.maxAllowableOffset;
   const allFeatures: Graphic[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -188,7 +196,7 @@ async function queryOutlineFeatures(
   view: AdminBoundaryView | null | undefined,
 ): Promise<Graphic[]> {
   if (opts.geometry) return queryOutlineFeaturesUncached(opts, view);
-  const key = `${opts.where}|${opts.outFields.join(",")}`;
+  const key = `${opts.where}|${opts.outFields.join(",")}|off=${opts.maxAllowableOffset ?? 0}`;
   const features = await cachedPerLayer(
     opts.queryLayer,
     key,
@@ -214,6 +222,10 @@ function drawOutlineGraphics(
   labelFields: string[],
 ): void {
   const { outlineLayer, Graphic: GraphicClass, outlineWidth } = opts;
+  if (opts.labelLayerOnly) {
+    hideLayer(outlineLayer);
+    return;
+  }
   const withLabels = opts.withLabels ?? false;
   const districtStyle = opts.districtStyle ?? false;
   const symbol = districtStyle
@@ -260,14 +272,19 @@ function publishDistrictOverlays(
   }
   // Prefer FeatureLayer labelingInfo. Only fall back to TextSymbol on
   // view.graphics when the client layer did not publish — never both.
-  const painted = paintDistrictsOnViewGraphics({
-    view,
-    Graphic: GraphicClass,
-    features,
-    labelFields,
-    bordersVisible,
-    withLabels: clientFl <= 0,
-  });
+  let painted = 0;
+  if (opts.labelLayerOnly && clientFl > 0) {
+    clearDistrictViewGraphics(view);
+  } else {
+    painted = paintDistrictsOnViewGraphics({
+      view,
+      Graphic: GraphicClass,
+      features,
+      labelFields,
+      bordersVisible,
+      withLabels: clientFl <= 0,
+    });
+  }
   agroV5Log(
     "admin-boundary:view-graphics",
     {
@@ -328,6 +345,115 @@ async function queryFallbackExtent(
   return null;
 }
 
+const EMPTY_RESULT: OutlineQueryResult = {
+  extent: null,
+  featureCount: 0,
+  firstGeometry: null,
+  features: [],
+  labelFields: [],
+};
+
+/** Viloyat district sets (client-filtered), loaded or in flight, per layer. */
+const loadedDistricts = new WeakMap<FeatureLayer, Map<string, Promise<Graphic[]>>>();
+
+function trackViloyatDistricts(
+  layer: FeatureLayer,
+  parentCod: number,
+  pending: Promise<Graphic[]>,
+): void {
+  const perLayer = loadedDistricts.get(layer) ?? new Map<string, Promise<Graphic[]>>();
+  loadedDistricts.set(layer, perLayer);
+  const key = String(parentCod);
+  perLayer.set(key, pending);
+  const drop = (): void => {
+    if (perLayer.get(key) === pending) perLayer.delete(key);
+  };
+  pending.then((list) => {
+    if (!list.length) drop();
+  }, drop);
+}
+
+/**
+ * Polygons of one district out of its viloyat's already loaded (or in-flight)
+ * overview features. Null when nothing is loaded, the load failed or the
+ * district is not among them — the caller then queries it itself.
+ */
+export async function findLoadedDistrictFeatures(
+  queryLayer: FeatureLayer,
+  target: { parentCod: number | null; districtCode: string | null; tuman: string },
+): Promise<Graphic[] | null> {
+  if (target.parentCod == null) return null;
+  const pending = loadedDistricts.get(queryLayer)?.get(String(target.parentCod));
+  if (!pending) return null;
+  try {
+    const matched = pickDistrictFeatures(await pending, target);
+    return matched.length ? matched : null;
+  } catch {
+    /* load failed — the caller falls back to its own query */
+    return null;
+  }
+}
+
+function loadDistrictFeatures(
+  opts: OutlineQueryOptions,
+  paged: PagedQueryOptions,
+): Promise<Graphic[]> {
+  const loading = queryOutlineFeatures(paged, opts.view);
+  const filter = opts.viloyatFilter;
+  if (!opts.districtStyle || !filter) return loading;
+  const filtered = loading.then((list) => {
+    const kept = filterDistrictFeaturesToViloyat(list, filter);
+    if (kept.length !== list.length) {
+      agroV5Log(
+        "admin-boundary:client-filter",
+        { before: list.length, after: kept.length, parentCod: filter.parentCod },
+        "tuman",
+      );
+    }
+    return kept;
+  });
+  if (filter.parentCod != null && !paged.geometry) {
+    trackViloyatDistricts(paged.queryLayer, filter.parentCod, filtered);
+  }
+  return filtered;
+}
+
+function clearOutlineLayer(outlineLayer: GraphicsLayer): void {
+  try {
+    outlineLayer.removeAll?.();
+  } catch {
+    /* layer destroyed — the hide / redraw below handles it */
+  }
+}
+
+function drawFeatures(
+  opts: OutlineQueryOptions,
+  features: Graphic[],
+  labelFields: string[],
+): void {
+  drawOutlineGraphics(opts, features, labelFields);
+  if (opts.districtStyle) publishDistrictOverlays(opts, features, labelFields);
+}
+
+/** Draw features that are already in memory (no request at all). */
+export function drawLoadedOutline(
+  opts: OutlineQueryOptions,
+  features: Graphic[],
+): OutlineQueryResult {
+  clearOutlineLayer(opts.outlineLayer);
+  const labelFields = opts.queryLayer
+    ? collectLabelFields(opts.queryLayer, true)
+    : [];
+  drawFeatures(opts, features, labelFields);
+  return {
+    extent: extentFromFeatures(features),
+    featureCount: features.length,
+    firstGeometry: features.find((f) => f?.geometry)?.geometry || null,
+    features,
+    labelFields,
+  };
+}
+
 export async function queryAndDrawOutline(
   opts: OutlineQueryOptions,
 ): Promise<OutlineQueryResult> {
@@ -337,24 +463,13 @@ export async function queryAndDrawOutline(
   const geometry = opts.geometry ?? null;
   const spatialRelationship: SpatialRelationship =
     opts.spatialRelationship ?? "intersects";
-  const viloyatFilter = opts.viloyatFilter ?? null;
 
-  try {
-    outlineLayer.removeAll?.();
-  } catch {
-    /* layer destroyed — the hide / redraw below handles it */
-  }
+  clearOutlineLayer(outlineLayer);
 
   if (!queryLayer || ((!where || where === "1=0") && !geometry)) {
     hideLayer(outlineLayer);
     if (districtStyle) clearDistrictViewGraphics(view);
-    return {
-      extent: null,
-      featureCount: 0,
-      firstGeometry: null,
-      features: [],
-      labelFields: [],
-    };
+    return EMPTY_RESULT;
   }
 
   const oidField = queryLayer.objectIdField || "OBJECTID";
@@ -365,25 +480,25 @@ export async function queryAndDrawOutline(
       ? ["*"]
       : Array.from(new Set([oidField, ...labelFields]));
 
-  let features = await queryOutlineFeatures(
-    { queryLayer, where, outFields, geometry, spatialRelationship },
-    view,
-  );
+  const features = await loadDistrictFeatures(opts, {
+    queryLayer,
+    where,
+    outFields,
+    geometry,
+    spatialRelationship,
+    maxAllowableOffset: opts.maxAllowableOffset,
+  });
 
-  if (districtStyle && viloyatFilter) {
-    const before = features.length;
-    features = filterDistrictFeaturesToViloyat(features, viloyatFilter);
-    if (before !== features.length) {
-      agroV5Log(
-        "admin-boundary:client-filter",
-        { before, after: features.length, parentCod: viloyatFilter.parentCod },
-        "tuman",
-      );
-    }
+  if (opts.isStale?.()) {
+    return {
+      extent: extentFromFeatures(features),
+      featureCount: features.length,
+      firstGeometry: null,
+      features,
+      labelFields,
+    };
   }
-
-  drawOutlineGraphics(opts, features, labelFields);
-  if (districtStyle) publishDistrictOverlays(opts, features, labelFields);
+  drawFeatures(opts, features, labelFields);
 
   const firstGeometry = features.find((f) => f?.geometry)?.geometry || null;
   const extent =

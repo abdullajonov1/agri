@@ -29,4 +29,21 @@ export interface BoundarySyncContext {
   tuman: string;
   parentCod: number | null;
   districtCode: string | null;
+  /** True once a newer sync / clear / hide started on this map. */
+  isStale: () => boolean;
+}
+
+/** Latest sync run id per map: older runs must not draw after a newer one. */
+const syncRuns = new WeakMap<object, number>();
+
+/** Start a run on this map; the returned function tells if it was superseded. */
+export function beginSyncRun(map: EsriMap): () => boolean {
+  const id = (syncRuns.get(map) ?? 0) + 1;
+  syncRuns.set(map, id);
+  return () => syncRuns.get(map) !== id;
+}
+
+/** Mark every running sync on this map stale (clear / hide). */
+export function invalidateSyncRuns(map: EsriMap): void {
+  syncRuns.set(map, (syncRuns.get(map) ?? 0) + 1);
 }
