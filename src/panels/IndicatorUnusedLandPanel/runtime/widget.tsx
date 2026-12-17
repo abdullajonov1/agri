@@ -5,6 +5,7 @@ import { type AllWidgetProps, React } from "jimu-core";
 import AgriDashboardSpinner from "../../../shared/AgriDashboardSpinner";
 import AgriAnimatedCount from "../../../shared/AgriAnimatedCount";
 import { getAgriUnusedLandLayer } from "../../../gis/agri-unused-land-data-source";
+import { queryAgriRecordByUniqueId } from "../../../gis/agri-table-data-source";
 import { buildTumanEqualsSql, eqAposSmart, normalizeApos } from "../../../data/agri-sql";
 import {
   buildYearLikeClause,
@@ -309,6 +310,16 @@ export default class AgriIndicatorUnusedLand extends React.PureComponent<
     return combineAccessWhereIfFieldsExist(base, fieldNames);
   }
 
+  /** Main-table field ids never exist in the unused-land table: skip the query. */
+  private async isMainTableField(uniqueid: string): Promise<boolean> {
+    if (!uniqueid) return false;
+    try {
+      return (await queryAgriRecordByUniqueId(uniqueid)) != null;
+    } catch {
+      return false;
+    }
+  }
+
   private readonly fetchValue = async (): Promise<void> => {
     const { layer, connectionStatus, yil } = this.state;
     if (!layer || connectionStatus !== "connected") return;
@@ -333,6 +344,12 @@ export default class AgriIndicatorUnusedLand extends React.PureComponent<
     }
 
     try {
+      if (await this.isMainTableField(this.state.uniqueid)) {
+        if (!this._isMounted || requestId !== this._requestId) return;
+        this.setState({ value: null, loading: false, error: null });
+        return;
+      }
+      if (!this._isMounted || requestId !== this._requestId) return;
       const where = this.buildWhere(yearField);
       if (!where) {
         this.setState({ value: null, loading: false, error: null });

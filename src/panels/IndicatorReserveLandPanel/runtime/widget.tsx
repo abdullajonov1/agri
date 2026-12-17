@@ -6,6 +6,7 @@ import { type AllWidgetProps, React } from "jimu-core";
 import AgriDashboardSpinner from "../../../shared/AgriDashboardSpinner";
 import AgriAnimatedCount from "../../../shared/AgriAnimatedCount";
 import { getAgriReserveLandLayer } from "../../../gis/agri-reserve-land-data-source";
+import { queryAgriRecordByUniqueId } from "../../../gis/agri-table-data-source";
 import { wrapStatsWhereWithAccess } from "../../../controller/agri-where-builder";
 import {
   escapeArcGIS,
@@ -341,6 +342,16 @@ export default class AgriIndicatorReserveLand extends React.PureComponent<
     );
   }
 
+  /** Main-table field ids never exist in the reserve-land table: skip the query. */
+  private async isMainTableField(uniqueid: string): Promise<boolean> {
+    if (!uniqueid) return false;
+    try {
+      return (await queryAgriRecordByUniqueId(uniqueid)) != null;
+    } catch {
+      return false;
+    }
+  }
+
   private readonly fetchValue = async (): Promise<void> => {
     const { layer, connectionStatus, yil } = this.state;
     if (!layer || connectionStatus !== "connected") return;
@@ -356,10 +367,18 @@ export default class AgriIndicatorReserveLand extends React.PureComponent<
     this.setState({ error: null, loading: true });
 
     try {
-      const cropIdMap = await this.getCropIdMap(layer);
+      if (await this.isMainTableField(this.state.uniqueid)) {
+        if (!this._isMounted || requestId !== this._requestId) return;
+        this.setState({ value: 0, loading: false, error: null });
+        return;
+      }
+      if (!this._isMounted || requestId !== this._requestId) return;
+      const cropFilterRequested = this.state.turlar.length > 0;
+      const cropIdMap = cropFilterRequested
+        ? await this.getCropIdMap(layer)
+        : new Map<string, string[]>();
       if (!this._isMounted || requestId !== this._requestId) return;
       const cropIds = this.resolveCropIds(this.state.turlar, cropIdMap);
-      const cropFilterRequested = this.state.turlar.length > 0;
       if (cropFilterRequested) {
         agriLog("crop-filter:resolved", {
           selectedTurlar: this.state.turlar,
