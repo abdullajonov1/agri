@@ -45,6 +45,7 @@ npx tsc -p $W/tsconfig.check.json            # types (one jimu-core SDK error is
 npx eslint $W/src --ext .ts,.tsx             # lint (root rules + $W/.eslintrc.js overrides)
 node $W/scripts/check-quality.mjs            # no any / empty catch / console, files <= 800 lines
 node $W/scripts/check-network-timeouts.mjs   # every request has a timeout
+node $W/scripts/check-direct-queries.mjs     # no new direct server queries outside the shared layer
 node $W/scripts/smoke-sql-helpers.mjs        # SQL helper smoke test
 node $W/scripts/smoke-access-lock.mjs        # access-lock helper smoke test
 ```
@@ -60,4 +61,5 @@ git config core.hooksPath scripts/git-hooks
 - No `any`; use ArcGIS `__esri.*` / jimu-core types, or `unknown` plus narrowing for external data.
 - No empty `catch {}`; log through the module's debug logger or explain why ignoring is safe.
 - Network calls go through `shared/agri-http.ts` (timeouts, size caps, typed errors); every `esriRequest` passes `timeout: AGRI_ESRI_REQUEST_TIMEOUT_MS`.
+- Panels do not query the server directly: use `getTableStats`/`getTableFacts` (`data/agri-table-facts.ts`) or `getGroupedStatsCached` (`data/agri-stats-store.ts`); direct-call counts per file may not exceed `scripts/direct-query-baseline.json`.
 - Source files stay at or under 800 lines.

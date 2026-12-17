@@ -24,6 +24,8 @@ echo "[pre-commit] quality gate"
 node "$W/scripts/check-quality.mjs" > /dev/null
 echo "[pre-commit] network timeouts"
 node "$W/scripts/check-network-timeouts.mjs"
+echo "[pre-commit] direct queries"
+node "$W/scripts/check-direct-queries.mjs"
 echo "[pre-commit] types"
 # The jimu-core SDK itself reports one missing module; only widget errors fail.
 npx tsc -p "$W/tsconfig.check.json" > "$LOG" 2>&1 || true
