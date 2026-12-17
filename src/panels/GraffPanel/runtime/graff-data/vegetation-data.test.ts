@@ -4,8 +4,9 @@ jest.mock("../../../../gis/feature-layer-data", () => ({ isMapImageOwnedLayer: (
 
 const mockFetchDates = jest.fn();
 const mockDateWalk = jest.fn();
+const mockWarm = jest.fn();
 jest.mock("../../../../gis/agri-polygon-api-source", () => ({
-  warmPolygonApiConnection: jest.fn(),
+  warmPolygonApiConnection: (...args: unknown[]): unknown => mockWarm(...args),
   fetchPolygonAvailableDates: (...args: unknown[]): unknown => mockFetchDates(...args),
   resolveExportImageWithDateWalk: (...args: unknown[]): unknown => mockDateWalk(...args),
   getExportImageSeasonMonths: (): number[] => [4, 5],
@@ -102,6 +103,7 @@ beforeEach(() => {
   mockDateWalk.mockReset();
   mockSeries.mockReset();
   mockPatchPack.mockReset();
+  mockWarm.mockReset();
 });
 
 describe("fetchGraffVegetationData", () => {
@@ -188,6 +190,20 @@ describe("fetchGraffVegetationData", () => {
     const host = makeHost();
     await fetchGraffVegetationData(host);
     expect(host.applyGraphData).toHaveBeenCalledTimes(1);
+  });
+
+  test("fetchVegetationData does not call warmPolygonApiConnection", async () => {
+    // Arrange
+    mockFetchDates.mockResolvedValue([]);
+    mockSeries.mockResolvedValue([veg("2024-05-01")]);
+    const host = makeHost();
+
+    // Act
+    await fetchGraffVegetationData(host);
+
+    // Assert
+    expect(mockWarm).not.toHaveBeenCalled();
+    expect(mockFetchDates).toHaveBeenCalled();
   });
 
   test("no region/year -> optimistic overlay without dates", async () => {
