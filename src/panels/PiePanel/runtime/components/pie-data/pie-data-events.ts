@@ -149,8 +149,16 @@ export const handleMasterFilterChange = (host: PieWidgetHost, event: Event) => {
     nextTuman || host.state.tuman ? "tuman" : "vh",
   );
 
-  const nextSelectedCategories: string[] = parentChanged ? [] : nextTurlar;
-  const nextActiveSlice = parentChanged
+  // A farmer-only change keeps the crop selection carried by the broadcast.
+  const farmerOnlyChanged =
+    nextFarmerInn !== host.state.farmerInn &&
+    nextYil === host.state.yil &&
+    effectiveViloyat === host.state.viloyat &&
+    nextTuman === host.state.tuman &&
+    nextLockedViloyat === host.state.lockedViloyat;
+  const resetSelection = parentChanged && !farmerOnlyChanged;
+  const nextSelectedCategories: string[] = resetSelection ? [] : nextTurlar;
+  const nextActiveSlice = resetSelection
     ? null
     : host.state.categoryData.categories.findIndex((category) =>
           nextSelectedCategories.some(
