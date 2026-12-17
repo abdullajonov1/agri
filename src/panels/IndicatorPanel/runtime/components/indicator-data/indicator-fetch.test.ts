@@ -1,12 +1,6 @@
-const mockPackReady = jest.fn();
-const mockGetPack = jest.fn();
-jest.mock("../../../../../store/agri-dashboard-store", () => ({
-  waitForDashboardPackReady: (ms: number): unknown => mockPackReady(ms),
-  getDashboardPack: (): unknown => mockGetPack(),
-}));
-const mockMatch = jest.fn();
-jest.mock("../../../../../data/agri-dashboard-pack-match", () => ({
-  matchIndicatorDashboardPack: (...a: unknown[]): unknown => mockMatch(...a),
+const mockShared = jest.fn();
+jest.mock("./indicator-shared-value", () => ({
+  resolveSharedIndicatorValue: (h: unknown): unknown => mockShared(h),
 }));
 const mockOutStat = jest.fn();
 jest.mock("../../../../../data/agri-indicator-stats", () => ({
@@ -22,6 +16,10 @@ import { makeIndicatorHost } from "../../__test-utils__/indicator-host-stub";
 import type { IndicatorWidgetHost } from "../../indicator-host";
 import type { IndicatorConfig, VegetationStatsWidgetState } from "../../widget";
 import { fetchApiData, fetchData } from "./indicator-fetch";
+
+const flushMicrotasks = async (): Promise<void> => {
+  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+};
 
 type StatePatch = Partial<VegetationStatsWidgetState>;
 
@@ -66,9 +64,7 @@ const setup = (
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockPackReady.mockResolvedValue(undefined);
-  mockGetPack.mockReturnValue(null);
-  mockMatch.mockReturnValue(null);
+  mockShared.mockResolvedValue(null);
 });
 
 describe("fetchApiData", () => {
@@ -198,7 +194,7 @@ describe("fetchData routing", () => {
 
     it("year not published: stale result is ignored and controller aborted", async () => {
       const { host, p, resolve } = startInFlight();
-      await Promise.resolve();
+      await flushMicrotasks();
       const ctrl = host._abortController as AbortController;
       host.shouldFetchForViloyat = () => false;
       await fetchData(host);
@@ -211,7 +207,7 @@ describe("fetchData routing", () => {
 
     it("VH ids pending: stale result is ignored", async () => {
       const { host, p, resolve } = startInFlight();
-      await Promise.resolve();
+      await flushMicrotasks();
       host.state = { ...host.state, selectedVegetationStatus: "Alo", vhUniqueids: null };
       await fetchData(host);
       resolve();
@@ -222,7 +218,7 @@ describe("fetchData routing", () => {
 
     it("groupByField: stale result is ignored", async () => {
       const { host, p, resolve } = startInFlight();
-      await Promise.resolve();
+      await flushMicrotasks();
       (host.props as unknown as { config: IndicatorConfig }).config = { groupByField: "turi" };
       await fetchData(host);
       resolve();
@@ -354,24 +350,63 @@ describe("fetchData stats", () => {
 describe("fetchData sum", () => {
   const sumCfg: IndicatorConfig = { statOperation: "sum", attributeField: "maydon", decimalPlaces: 1 };
 
-  it("uses a matching dashboard pack for default sum(maydon)", async () => {
-    mockMatch.mockReturnValue({ value: 123.46 });
+  it("uses the shared value without sending a layer query", async () => {
+    mockShared.mockResolvedValue(123.46);
     const layer = makeLayer(null);
     const { host } = setup({}, sumCfg, { _canonicalFeatureLayer: asLayer(layer) });
     await fetchData(host);
-    expect(mockPackReady).toHaveBeenCalledWith(2500);
     expect(host.state.vegetationArea).toBe(123.5);
+    expect(host.state.totalArea).toBe(123.5);
+    expect(host.state.loading).toBe(false);
+    expect(mockOutStat).not.toHaveBeenCalled();
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
+  });
+
+  it("shows a shared zero total as 0", async () => {
+    mockShared.mockResolvedValue(0);
+    const { host } = setup({}, sumCfg, { _canonicalFeatureLayer: asLayer(makeLayer(null)) });
+    await fetchData(host);
+    expect(host.state.vegetationArea).toBe(0);
     expect(mockOutStat).not.toHaveBeenCalled();
   });
 
-  it("does not consume the pack when a VH is active", async () => {
-    mockMatch.mockReturnValue({ value: 1 });
-    mockOutStat.mockResolvedValue(10);
-    const layer = makeLayer(null);
-    const { host } = setup({ selectedVegetationStatus: "Alo", vhUniqueids: ["a"] }, sumCfg, { _canonicalFeatureLayer: asLayer(layer) });
+  it("shows the VH value while the id list is still pending", async () => {
+    mockShared.mockResolvedValue(19750);
+    const { host } = setup({ selectedVegetationStatus: "4-Past", vhUniqueids: null }, sumCfg, { _canonicalFeatureLayer: asLayer(makeLayer(null)) });
     await fetchData(host);
-    expect(mockPackReady).not.toHaveBeenCalled();
+    expect(host.state.vegetationArea).toBe(19750);
+    expect(host.state.loading).toBe(false);
+    expect(mockOutStat).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the layer query when no shared value is available", async () => {
+    mockOutStat.mockResolvedValue(10);
+    const { host } = setup({ selectedVegetationStatus: "Alo", vhUniqueids: ["a"] }, sumCfg, { _canonicalFeatureLayer: asLayer(makeLayer(null)) });
+    await fetchData(host);
+    expect(mockShared).toHaveBeenCalled();
     expect(host.state.vegetationArea).toBe(10);
+  });
+
+  it("ignores a stale shared value when a newer request started", async () => {
+    let release: (v: number) => void = () => undefined;
+    mockShared.mockReturnValueOnce(new Promise<number>((r) => { release = r; }));
+    const { host } = setup({}, sumCfg, { _canonicalFeatureLayer: asLayer(makeLayer(null)) });
+    const first = fetchData(host);
+    host._requestId += 1;
+    release(5);
+    await first;
+    expect(host.state.vegetationArea).toBeNull();
+  });
+
+  it("ignores a shared value that resolves after unmount", async () => {
+    let release: (v: number) => void = () => undefined;
+    mockShared.mockReturnValueOnce(new Promise<number>((r) => { release = r; }));
+    const { host } = setup({}, sumCfg, { _canonicalFeatureLayer: asLayer(makeLayer(null)) });
+    const first = fetchData(host);
+    host._isMounted = false;
+    release(5);
+    await first;
+    expect(host.state.vegetationArea).toBeNull();
   });
 
   it("sums via outStatistics on the canonical layer for republic overview", async () => {

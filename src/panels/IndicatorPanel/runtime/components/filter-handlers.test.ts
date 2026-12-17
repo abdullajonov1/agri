@@ -7,6 +7,7 @@ import {
   handleExternalCategory,
   handleKadastrFiltersChanged,
   handleKadastrFiltersReset,
+  handleMasterFilterChanged,
   handleRegionChange,
   handleVegetationStatusChange,
   handleWaterSupplyFilterChange,
@@ -167,5 +168,60 @@ describe("Indicator readFiltersFromUrl", () => {
     const { host } = makeIndicatorHost({}, { useApiDataSource: true });
     readFiltersFromUrl(host);
     expect(host.fetchApiData).toHaveBeenCalled();
+  });
+});
+
+describe("handleMasterFilterChanged VH status area", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const make = (state: Record<string, unknown> = {}): IndicatorWidgetHost =>
+    makeIndicatorHost(state, {}, {
+      normalizeTurlar: (raw: unknown) => (Array.isArray(raw) ? raw.map(String) : []),
+      prepareVhJoinIds: jest.fn(() => Promise.resolve()),
+      getDefaultFeatureLayer: jest.fn(() => undefined),
+      _lastMasterFilterBroadcastGeneration: 0,
+      _lastMasterFilterTs: 0,
+    }).host;
+
+  const bar = { categories: [{ category: "3-O'rta", count: 100 }, { category: "4-Past", count: 19750 }] };
+  const send = (host: IndicatorWidgetHost, filters: Record<string, unknown>, extra: Record<string, unknown> = {}): void =>
+    handleMasterFilterChanged(host, new CustomEvent("m", {
+      detail: { filters: { yil: "2025", vh: "4-Past", ...filters }, vhUniqueids: ["a"], vhBarData: bar, ...extra },
+    }));
+
+  test("stores the area of the selected status category", () => {
+    const host = make();
+    send(host, {});
+    expect(host._vhStatusAreaHa).toBe(19750);
+  });
+
+  test.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["bar data is pending", {}, { vhBarDataPending: true }],
+    ["bar data is missing", {}, { vhBarData: null }],
+    ["category is missing", { vh: "1-Juda yaxshi" }, {}],
+    ["a farmer INN filter is set", { farmerInn: "123" }, {}],
+    ["crops are selected and the bar is not filtered by crop", { turlar: ["a"] }, {}],
+    ["no VH is selected", { vh: "" }, {}],
+  ])("is null when %s", (_name, filters, extra) => {
+    const host = make();
+    host._vhStatusAreaHa = 5;
+    send(host, filters, extra);
+    expect(host._vhStatusAreaHa).toBeNull();
+  });
+
+  test("keeps the area when crops are selected and the bar is filtered by crop", () => {
+    const host = make();
+    send(host, { turlar: ["a"], filterVhBarByCrop: true });
+    expect(host._vhStatusAreaHa).toBe(19750);
+  });
+
+  test("refreshes when only the status area changes", () => {
+    const host = make();
+    send(host, {}, { vhBarDataPending: true });
+    (host.refreshData as jest.Mock).mockClear();
+    send(host, {});
+    expect(host._vhStatusAreaHa).toBe(19750);
+    expect(host.refreshData).toHaveBeenCalledTimes(1);
   });
 });

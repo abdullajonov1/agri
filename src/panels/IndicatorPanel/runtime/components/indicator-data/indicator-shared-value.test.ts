@@ -1,0 +1,100 @@
+const mockRecord = jest.fn();
+jest.mock("../../../../../gis/agri-table-data-source", () => ({
+  queryAgriRecordByUniqueId: (id: string): unknown => mockRecord(id),
+}));
+const mockStats = jest.fn();
+jest.mock("../../../../../data/agri-table-facts", () => ({
+  getTableStats: (f: unknown): unknown => mockStats(f),
+}));
+jest.mock("../../../../../gis/agri-debug-log", () => ({ agriVhIndicatorLog: jest.fn() }));
+
+import { makeIndicatorHost } from "../../__test-utils__/indicator-host-stub";
+import type { IndicatorConfig, VegetationStatsWidgetState } from "../../widget";
+import { resolveSharedIndicatorValue } from "./indicator-shared-value";
+
+const sumCfg: IndicatorConfig = { statOperation: "sum", attributeField: "maydon" };
+
+const run = (
+  state: Partial<VegetationStatsWidgetState> = {},
+  config: IndicatorConfig = sumCfg,
+  vhArea: number | null = null,
+): Promise<number | null> => {
+  const { host } = makeIndicatorHost({ selectedYil: "2025", ...state }, config, { _vhStatusAreaHa: vhArea });
+  return resolveSharedIndicatorValue(host);
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockStats.mockResolvedValue({ sumHa: 321.5 });
+  mockRecord.mockResolvedValue({ maydon: 7.25, yil: "2025" });
+});
+
+describe("resolveSharedIndicatorValue", () => {
+  it("uses table stats when neither VH nor uniqueid is set", async () => {
+    const value = await run({ selectedViloyat: "1727", selectedTuman: "1727220", selectedYerToifas: "A", selectedYerToifalari: ["A"] });
+    expect(value).toBe(321.5);
+    expect(mockStats).toHaveBeenCalledWith({ yil: "2025", viloyat: "1727", tuman: "1727220", turi: "A", turlar: ["A"] });
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  it("returns null when table stats are unavailable", async () => {
+    mockStats.mockResolvedValue(null);
+    expect(await run()).toBeNull();
+  });
+
+  it("reads the selected polygon row for a uniqueid", async () => {
+    const value = await run({ selectedUniqueid: "{abc}" });
+    expect(value).toBe(7.25);
+    expect(mockRecord).toHaveBeenCalledWith("{abc}");
+    expect(mockStats).not.toHaveBeenCalled();
+  });
+
+  it("returns null when the polygon row is missing or from another year", async () => {
+    mockRecord.mockResolvedValueOnce(null);
+    expect(await run({ selectedUniqueid: "x" })).toBeNull();
+    mockRecord.mockResolvedValueOnce({ maydon: 1, yil: "2024" });
+    expect(await run({ selectedUniqueid: "x" })).toBeNull();
+    mockRecord.mockResolvedValueOnce({ maydon: "n/a", yil: "2025" });
+    expect(await run({ selectedUniqueid: "x" })).toBeNull();
+  });
+
+  it("returns null when the polygon lookup fails", async () => {
+    mockRecord.mockRejectedValueOnce(new Error("net"));
+    expect(await run({ selectedUniqueid: "x" })).toBeNull();
+  });
+
+  it("uses the status bar area for an active VH without querying", async () => {
+    const value = await run({ selectedVegetationStatus: "4-Past", vhUniqueids: null }, sumCfg, 19750);
+    expect(value).toBe(19750);
+    expect(mockStats).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  it("falls back when VH is active but the bar area is missing", async () => {
+    expect(await run({ selectedVegetationStatus: "4-Past" }, sumCfg, null)).toBeNull();
+    expect(mockStats).not.toHaveBeenCalled();
+  });
+
+  it("falls back for VH with a polygon selected", async () => {
+    expect(await run({ selectedVegetationStatus: "4-Past", selectedUniqueid: "x" }, sumCfg, 5)).toBeNull();
+  });
+
+  it.each<[string, Partial<VegetationStatsWidgetState>, IndicatorConfig]>([
+    ["count operation", {}, { statOperation: "count", attributeField: "maydon" }],
+    ["other field", {}, { statOperation: "sum", attributeField: "yld" }],
+    ["group by", {}, { ...sumCfg, groupByField: "turi" }],
+    ["custom filter expression", {}, { ...sumCfg, filterExpression: "x > 1" }],
+    ["custom tur field", {}, { ...sumCfg, yerToifasField: "tur" }],
+    ["crop selected", { selectedCropType: "Bugdoy" }, sumCfg],
+    ["no year", { selectedYil: "" }, sumCfg],
+  ])("falls back for %s", async (_name, state, config) => {
+    expect(await run(state, config, 5)).toBeNull();
+    expect(mockStats).not.toHaveBeenCalled();
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  it("accepts empty and 1=1 filter expressions and the default turi field", async () => {
+    expect(await run({}, { ...sumCfg, filterExpression: " 1=1 ", yerToifasField: "turi" })).toBe(321.5);
+    expect(await run({}, { ...sumCfg, filterExpression: "" })).toBe(321.5);
+  });
+});
