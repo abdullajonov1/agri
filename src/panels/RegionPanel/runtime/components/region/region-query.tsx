@@ -8,9 +8,9 @@ import { buildRegionAggregatesWhere } from "../../../../../controller/agri-where
 import type { RegionalDataItem } from "../../widget";
 import { type RegionGroupAccumulator, regionOutStatName, accumulateRegionGroupFeaturesByCode, regionAccumulatorToSortedRows } from "../../../../../data/agri-region-stats";
 import { getRegionGroupFeaturesCached } from "../../../../../data/agri-stats-store";
-import { resolveRegionAggregateView, mapRegionPackRows, applyRegionRowPercentages } from "../../../../../data/agri-dashboard-pack-apply";
-import { waitForDashboardPackReady, getDashboardPack } from "../../../../../store/agri-dashboard-store";
-import { matchRegionDashboardPack } from "../../../../../data/agri-dashboard-pack-match";
+import { resolveRegionAggregateView, applyRegionRowPercentages } from "../../../../../data/agri-dashboard-pack-apply";
+import { getTableStats } from "../../../../../data/agri-table-facts";
+import { selectRegionRows } from "../../../../../data/agri-table-facts-select";
 import type { AgriStatFeature } from "../../../../../data/agri-stats-store";
 import { messageOf } from "../../../../panel-filter-detail";
 
@@ -251,23 +251,21 @@ export const fetchRegionalData = async (host: RegionWidgetHost) => {
     );
     // Region ignores VH — never wait on vhUniqueids / flash empty under VH.
 
-    // Shared DashboardPack hit — Region is never VH-scoped, so pack is OK
-    // even while Pie/Indicator are deferred under an active VH status.
+    // Shared table facts: one grouped query per year/scope feeds every panel.
+    // Region is never VH-scoped. Reserve bars always query their own layer.
     let rows: RegionalDataItem[] | null = null;
     let packTotalArea: number | null = null;
-    // The pack holds Agri_table totals; reserve bars always query their own layer.
     if (!host.state.reserveMode) {
-      await waitForDashboardPackReady(2500);
-      if (!isCurrent()) return;
-      const regionPack = matchRegionDashboardPack(getDashboardPack(), {
-        view: effectiveView,
-        groupField,
-        where,
-        hasVh: false,
+      const stats = await getTableStats({
+        yil: currentFilters.yil,
+        viloyat: effectiveViloyat,
+        lockedViloyat,
       });
-      if (regionPack) {
-        rows = mapRegionPackRows(regionPack);
-        packTotalArea = regionPack.totalArea;
+      if (!isCurrent()) return;
+      if (stats) {
+        const picked = selectRegionRows(stats.rows, effectiveView);
+        rows = picked.rows;
+        packTotalArea = picked.totalArea;
       }
     }
     if (!rows) {
