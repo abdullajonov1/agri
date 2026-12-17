@@ -310,6 +310,24 @@ describe("map layer helpers", () => {
     expect(map.layers.length).toBe(1);
   });
 
+  test("ensureDistrictFsBorderLayer reuses a layer whose url had the index stripped into layerId", () => {
+    const existing: Props = { id: AGRI_DISTRICT_FS_LAYER_ID, url: "https://s/FeatureServer", layerId: 0, visible: false };
+    const map = fakeMap([existing]);
+    const again = ensureDistrictFsBorderLayer(asMap(map), FeatureLayerCls, "https://s/FeatureServer/0", true);
+    expect(again).toBe(existing);
+    expect(existing.visible).toBe(true);
+    expect(map.layers.length).toBe(1);
+  });
+
+  test("clearDistrictFsBorderLayer hides before resetting the expression", () => {
+    const order: string[] = [];
+    const layer: Props = { id: AGRI_DISTRICT_FS_LAYER_ID };
+    Object.defineProperty(layer, "visible", { set: () => order.push("visible"), get: () => true });
+    Object.defineProperty(layer, "definitionExpression", { set: () => order.push("where"), get: () => "x" });
+    clearDistrictFsBorderLayer(asMap(fakeMap([layer])));
+    expect(order).toEqual(["visible", "where"]);
+  });
+
   test("ensureDistrictFsBorderLayer returns null when map.add throws", () => {
     const map = fakeMap();
     map.add.mockImplementation(() => {

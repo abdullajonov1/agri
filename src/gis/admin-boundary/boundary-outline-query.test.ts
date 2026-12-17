@@ -251,3 +251,51 @@ describe("queryAndDrawOutline", () => {
 });
 
 export type { Extent };
+
+describe("outline query cache", () => {
+  const run = (layer: FeatureLayer, where: string) =>
+    queryAndDrawOutline({
+      queryLayer: layer,
+      outlineLayer: outlineLayer().layer,
+      Graphic: GraphicCls,
+      where,
+      view: null,
+      outlineWidth: 2,
+      bordersVisible: true,
+    });
+
+  test("second identical call sends no query and returns a new array", async () => {
+    const { layer, queries } = fakeQueryLayer([{ features: [feat({ OID: 1 })] }]);
+    const first = await run(layer, "soato = 1");
+    const second = await run(layer, "soato = 1");
+    expect(queries).toHaveLength(1);
+    expect(second.features).not.toBe(first.features);
+    expect(second.featureCount).toBe(1);
+  });
+
+  test("a different where queries again", async () => {
+    const { layer, queries } = fakeQueryLayer([{ features: [feat({ OID: 1 })] }]);
+    await run(layer, "soato = 1");
+    await run(layer, "soato = 2");
+    expect(queries).toHaveLength(2);
+  });
+
+  test("failure is not cached and is retried", async () => {
+    const { layer, queries } = fakeQueryLayer([new Error("x"), new Error("x"), { features: [feat({ OID: 1 })] }]);
+    const first = await run(layer, "soato = 1");
+    expect(first.featureCount).toBe(0);
+    const callsAfterFirst = queries.length;
+    const second = await run(layer, "soato = 1");
+    expect(queries.length).toBeGreaterThan(callsAfterFirst);
+    expect(second.featureCount).toBe(1);
+  });
+
+  test("extent-only lookups are cached per where", async () => {
+    const { layer, queryExtent } = fakeQueryLayer([], { extent: ext(1, 2) });
+    await queryLayerExtentOnly(layer, "a=1");
+    await queryLayerExtentOnly(layer, "a=1");
+    expect(queryExtent).toHaveBeenCalledTimes(1);
+    await queryLayerExtentOnly(layer, "a=2");
+    expect(queryExtent).toHaveBeenCalledTimes(2);
+  });
+});

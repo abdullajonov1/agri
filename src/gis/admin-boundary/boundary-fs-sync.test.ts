@@ -137,3 +137,38 @@ describe("syncDistrictsViaMapFeatureLayer", () => {
     expect(items).toHaveLength(0);
   });
 });
+
+describe("syncDistrictsViaMapFeatureLayer caching", () => {
+  const fields = [
+    { name: "soato", type: "esriFieldTypeString" },
+    { name: "tuman_nomi", type: "esriFieldTypeString" },
+  ];
+
+  test("second sync of the same where sends no count query and keeps the layer", async () => {
+    const { map, items } = fakeMap();
+    const count = jest.fn(() => Promise.resolve(14));
+    const FL = makeFeatureLayerClass({ "https://s/Tuman_chegara/0": { fields, count } });
+    await syncDistrictsViaMapFeatureLayer({ map, FeatureLayer: FL, bordersVisible: true, ...filter });
+    const layer = items[0];
+    const callsAfterFirst = count.mock.calls.length;
+    await syncDistrictsViaMapFeatureLayer({ map, FeatureLayer: FL, bordersVisible: true, ...filter });
+    expect(count.mock.calls.length).toBe(callsAfterFirst);
+    expect(items[0]).toBe(layer);
+  });
+
+  test("a different where counts again", async () => {
+    const { map } = fakeMap();
+    const count = jest.fn(() => Promise.resolve(14));
+    const FL = makeFeatureLayerClass({ "https://s/Tuman_chegara/0": { fields, count } });
+    await syncDistrictsViaMapFeatureLayer({ map, FeatureLayer: FL, bordersVisible: true, ...filter });
+    const callsAfterFirst = count.mock.calls.length;
+    await syncDistrictsViaMapFeatureLayer({
+      map,
+      FeatureLayer: FL,
+      bordersVisible: true,
+      ...filter,
+      parentCod: 1706,
+    });
+    expect(count.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+  });
+});
