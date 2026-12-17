@@ -8,6 +8,7 @@ import { safeLoadMapImageTree, getQueryableLayer } from "../../../../../../gis/f
 import { DataSourceManager, type DataSource, type QueriableDataSource, type IMDataSourceInfo, type IMUseDataSource } from "jimu-core";
 import { getAgriTableDataLayer } from "../../../../../../gis/agri-table-data-source";
 import { dedupedQueryFeatures } from "../../../../../../data/agri-query-gateway";
+import { getAgriDashboardBootstrap } from "../../../../../../data/agri-bootstrap";
 import { getAgriVegetationIndicesLayer } from "../../../../../../gis/agri-vegetation-data-source";
 import { errorMessage } from "../../../../../../shared/agri-plain-object";
 import { extractYearDigits } from "../../../../../../controller/agri-where-builder";
@@ -199,6 +200,22 @@ export const resolveFeatureLayersFromUseDataSources = async (
     return [];
   }
 };
+/** Viloyat keys of the single layer from the cached bootstrap; [] when unavailable. */
+const bootstrapViloyatKeys = async (host: LocalizationHost): Promise<string[]> => {
+  try {
+    const { regionDistrictRows } = await getAgriDashboardBootstrap();
+    const keys = new Set<string>();
+    for (const row of regionDistrictRows) {
+      const k = host.makeRegionDistrictKey(row.viloyat);
+      if (k) keys.add(k);
+    }
+    return Array.from(keys);
+  } catch (e) {
+    agriLog("buildLayerViloyatIndex:bootstrap-failed", { error: errorMessage(e) });
+    return [];
+  }
+};
+
 export const buildLayerViloyatIndex = async (host: LocalizationHost): Promise<void> => {
   const layers = host.state.featureLayers?.length
     ? host.state.featureLayers
@@ -209,10 +226,12 @@ export const buildLayerViloyatIndex = async (host: LocalizationHost): Promise<vo
   const viloyatToLayerSet: Record<string, Set<string>> = {};
 
   // Layers are independent — query concurrently, merge sequentially for stable keys.
+  const bootstrapKeys = layers.length === 1 ? await bootstrapViloyatKeys(host) : [];
   const perLayer = await Promise.all(
     layers.map(async (layer) => {
       const layerKey = host.getLayerKey(layer);
-      const normalizedKeys = new Set<string>();
+      const normalizedKeys = new Set<string>(bootstrapKeys);
+      if (bootstrapKeys.length) return { layerKey, normalizedKeys };
       try {
         const res = await dedupedQueryFeatures(layer, {
           where: "1=1",

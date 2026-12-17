@@ -113,6 +113,8 @@ export const getDefaultFeatureLayer = (host: IndicatorWidgetHost, layersOverride
 
 export const buildViloyatLayerIndex = async (host: IndicatorWidgetHost, layers: __esri.FeatureLayer[]): Promise<void> => {
   host._viloyatKeyToLayerIndex = {};
+  // A single layer serves every viloyat (getFeatureLayerForViloyat falls back to it).
+  if (layers.length <= 1) return;
 
   const vilField = FILTER_FIELDS.VILOYAT;
   for (let i = 0; i < layers.length; i++) {
