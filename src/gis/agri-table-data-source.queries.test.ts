@@ -98,6 +98,69 @@ describe("queryAgriRecordByUniqueId", () => {
     useLayer([[]]);
     expect(await loadFresh().queryAgriRecordByUniqueId("x")).toBeNull();
   });
+
+  test("concurrent and repeated calls send one query", async () => {
+    const layer = useLayer([[{ uniqueid: "a" }]]);
+    const m = loadFresh();
+    const [r1, r2] = await Promise.all([
+      m.queryAgriRecordByUniqueId("a"),
+      m.queryAgriRecordByUniqueId("a"),
+    ]);
+    await m.queryAgriRecordByUniqueId("a");
+    expect(r1).toEqual({ uniqueid: "a" });
+    expect(r2).toEqual({ uniqueid: "a" });
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  test("brace and case variants share one entry", async () => {
+    const layer = useLayer([[{ uniqueid: "ab" }]]);
+    const m = loadFresh();
+    await m.queryAgriRecordByUniqueId("{AB}");
+    await m.queryAgriRecordByUniqueId("ab");
+    await m.queryAgriRecordByUniqueId(" {Ab} ");
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  test("rejection and null results are not cached", async () => {
+    const layer = useLayer([[]]);
+    layer.queryFeatures.mockRejectedValueOnce(new Error("boom"));
+    const m = loadFresh();
+    await expect(m.queryAgriRecordByUniqueId("z")).rejects.toThrow("boom");
+    expect(await m.queryAgriRecordByUniqueId("z")).toBeNull();
+    expect(await m.queryAgriRecordByUniqueId("z")).toBeNull();
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(3);
+  });
+
+  test("entries expire after 10 minutes", async () => {
+    const layer = useLayer([[{ uniqueid: "e" }]]);
+    const m = loadFresh();
+    const now = jest.spyOn(Date, "now");
+    now.mockReturnValue(1000);
+    await m.queryAgriRecordByUniqueId("e");
+    now.mockReturnValue(1000 + 10 * 60 * 1000 + 1);
+    await m.queryAgriRecordByUniqueId("e");
+    now.mockRestore();
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(2);
+  });
+
+  test("keeps at most 64 entries, dropping the oldest", async () => {
+    const layer = useLayer([[{ uniqueid: "q" }]]);
+    const m = loadFresh();
+    for (let i = 0; i < 65; i++) await m.queryAgriRecordByUniqueId(`id${i}`);
+    await m.queryAgriRecordByUniqueId("id64");
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(65);
+    await m.queryAgriRecordByUniqueId("id0");
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(66);
+  });
+
+  test("resetAgriTableMappingCaches clears the record cache", async () => {
+    const layer = useLayer([[{ uniqueid: "r" }]]);
+    const m = loadFresh();
+    await m.queryAgriRecordByUniqueId("r");
+    m.resetAgriTableMappingCaches();
+    await m.queryAgriRecordByUniqueId("r");
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("queryAgriUniqueIdsForFarmerInn", () => {
