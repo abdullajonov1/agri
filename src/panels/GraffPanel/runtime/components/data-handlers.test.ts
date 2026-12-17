@@ -8,12 +8,25 @@ const mockQueryIds = jest.fn();
 jest.mock("../../../../gis/agri-table-data-source", () => ({
   buildSpatialJoinWhere: (ids: string[]): string => `uniqueid IN (${ids.join(",")})`,
   queryAgriUniqueIdsForWhere: (w: string): unknown => mockQueryIds(w),
+  queryAgriRecordByUniqueId: jest.fn(),
 }));
+const mockFacts = jest.fn();
+jest.mock("../../../../data/agri-table-facts", () => ({
+  getTableStats: (f: unknown): unknown => mockFacts(f),
+  resolveTableScope: jest.fn(),
+}));
+const mockFarmerFields = jest.fn();
+jest.mock("../../../../data/agri-farmer-fields", () => ({
+  getFarmerFields: (p: unknown): unknown => mockFarmerFields(p),
+  FARMER_FIELD_OUT_FIELDS: ["uniqueid", "crop_id", "maydon", "objectid", "tuman", "f_name", "f_inn", "turi", "vh", "viloyat", "region", "district"],
+}));
+jest.mock("../../../../shared/agri-access-config", () => ({ getLockedViloyat: (): string => "" }));
 
 import { asMock, makeStubHost } from "../__test-utils__/stub-host";
 import type { GraffWidgetHost } from "../graff-host";
 import type { AgriGraffWidgetState } from "../graff-state";
 import * as dh from "./data-handlers";
+import { resolveTableScope } from "../../../../data/agri-table-facts";
 
 type Regional = AgriGraffWidgetState["regionalFilters"];
 const reg = (r: Partial<Regional>): Regional => ({ viloyat: "", tuman: "", yil: "", uzspace: "", vh: "", ...r });
@@ -180,6 +193,10 @@ describe("getUniqueValues", () => {
 });
 
 describe("fetchData", () => {
+  beforeEach(() => {
+    mockFacts.mockReset();
+    mockFacts.mockResolvedValue(null);
+  });
   const connectedTable = (over: Partial<AgriGraffWidgetState> = {}): Partial<AgriGraffWidgetState> => ({
     connectionStatus: "connected",
     viewMode: "table",
@@ -408,6 +425,169 @@ describe("fetchData", () => {
     });
     await dh.fetchData(h2);
     expect(h2.state.error).toBeNull();
+  });
+  test("opening the table with facts sends the page query only", async () => {
+    mockFacts.mockResolvedValueOnce({ count: 42 });
+    const layer = makeLayer();
+    const host = wired(connectedTable({ featureLayer: asLayer(layer), regionalFilters: reg({ yil: "2024", viloyat: "A" }) }), { _pendingScrollUniqueid: null });
+    await dh.fetchData(host);
+    expect(mockFacts).toHaveBeenCalledWith({ yil: "2024", viloyat: "A", tuman: "", lockedViloyat: "" });
+    expect(layer.queryFeatureCount).not.toHaveBeenCalled();
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(host.state.totalRecordCount).toBe(42);
+  });
+  test("a farmer filter counts with a query, not the facts", async () => {
+    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(7)) });
+    const host = wired(connectedTable({ featureLayer: asLayer(layer), farmerInn: "123" }), { _pendingScrollUniqueid: null });
+    await dh.fetchData(host);
+    expect(mockFacts).not.toHaveBeenCalled();
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+    expect(host.state.totalRecordCount).toBe(7);
+  });
+  test("repeated fetchData with unchanged inputs shares one page query", async () => {
+    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(5)) });
+    const host = wired(connectedTable({ featureLayer: asLayer(layer) }), { _pendingScrollUniqueid: null });
+    await Promise.all([dh.fetchData(host), dh.fetchData(host), dh.fetchData(host)]);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+    expect(host.state.totalRecordCount).toBe(5);
+    expect(host.state.loading).toBe(false);
+  });
+  test("sorting and paging still query the new page", async () => {
+    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(95)) });
+    const host = wired(connectedTable({ featureLayer: asLayer(layer) }), { _pendingScrollUniqueid: null });
+    await dh.fetchData(host);
+    host.setState({ currentPage: 2 });
+    await dh.fetchData(host, { preservePage: true });
+    (host as unknown as { getTableOrderByFields: () => string[] }).getTableOrderByFields = (): string[] => ["maydon DESC"];
+    await dh.fetchData(host);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(3);
+  });
+  test("a failed page query is not cached", async () => {
+    const queryFeatures = jest.fn()
+      .mockImplementationOnce(() => Promise.reject(new Error("boom")))
+      .mockImplementation(() => Promise.resolve({ features: [] }));
+    const layer = makeLayer({ queryFeatures });
+    const host = wired(connectedTable({ featureLayer: asLayer(layer) }), { _pendingScrollUniqueid: null });
+    await dh.fetchData(host);
+    expect(host.state.error).toBe("boom");
+    await dh.fetchData(host);
+    expect(queryFeatures).toHaveBeenCalledTimes(2);
+    expect(host.state.error).toBeNull();
+  });
+  describe("a committed farmer is paged from the loaded rows", () => {
+    const farmerRow = (n: number, maydon: number | null): { uniqueid: string; cropId: string; maydon: number; attributes: Record<string, unknown> } => ({
+      uniqueid: `u${n}`,
+      cropId: "1",
+      maydon: maydon ?? 0,
+      attributes: { uniqueid: `u${n}`, objectid: n, maydon, tuman: "T", f_name: "N", f_inn: "123", turi: "x", vh: "1", viloyat: "V" },
+    });
+    const rows25 = (): ReturnType<typeof farmerRow>[] =>
+      Array.from({ length: 25 }, (_, i) => farmerRow(i + 1, (i * 7) % 5));
+    const farmerHost = (
+      layer: FakeLayer,
+      over: Partial<AgriGraffWidgetState> = {},
+      order: string[] = ["maydon ASC", "objectid ASC"],
+    ): GraffWidgetHost =>
+      wired(
+        connectedTable({
+          featureLayer: asLayer(layer),
+          farmerInn: "123",
+          searchText: " 123 ",
+          isSearchActive: true,
+          regionalFilters: reg({ yil: "2024", viloyat: "A" }),
+          ...over,
+        }),
+        { _pendingScrollUniqueid: null, getTableOrderByFields: (): string[] => order },
+      );
+    beforeEach(() => {
+      mockFarmerFields.mockReset();
+      mockFarmerFields.mockResolvedValue(rows25());
+      (resolveTableScope as jest.Mock).mockResolvedValue({ year: "2024", region: 1, district: null });
+    });
+    afterEach(() => {
+      (resolveTableScope as jest.Mock).mockReset();
+    });
+
+    test("sends no count and no page query; right count and ascending order", async () => {
+      const layer = makeLayer();
+      const host = farmerHost(layer);
+      await dh.fetchData(host);
+      expect(layer.queryFeatureCount).not.toHaveBeenCalled();
+      expect(layer.queryFeatures).not.toHaveBeenCalled();
+      expect(mockFarmerFields).toHaveBeenCalledWith({ yil: "2024", region: 1, district: null, inn: "123" });
+      expect(host.state.totalRecordCount).toBe(25);
+      const maydons = host.state.records.map((r) => Number(r.maydon));
+      expect(maydons).toHaveLength(10);
+      expect(maydons).toEqual([...maydons].sort((a, b) => a - b));
+      expect(host.state.records[0].objectid).toBeDefined();
+    });
+    test("descending order and page 2", async () => {
+      const layer = makeLayer();
+      const host = farmerHost(layer, {}, ["maydon DESC", "objectid ASC"]);
+      await dh.fetchData(host);
+      const first = host.state.records.map((r) => Number(r.maydon));
+      expect(first).toEqual([...first].sort((a, b) => b - a));
+      host.setState({ currentPage: 2 });
+      await dh.fetchData(host, { preservePage: true });
+      const all = rows25().map((r) => r.attributes).sort((a, b) =>
+        Number(b.maydon) - Number(a.maydon) || Number(a.objectid) - Number(b.objectid));
+      expect(host.state.records.map((r) => r.objectid)).toEqual(all.slice(10, 20).map((r) => r.objectid));
+      expect(host.state.currentPage).toBe(2);
+      expect(layer.queryFeatures).not.toHaveBeenCalled();
+    });
+    test("the default object id order is paged in memory, also with a null maydon", async () => {
+      mockFarmerFields.mockResolvedValue([farmerRow(3, 1), farmerRow(1, null), farmerRow(2, 9)]);
+      const layer = makeLayer();
+      const host = farmerHost(layer, {}, ["objectid"]);
+      await dh.fetchData(host);
+      expect(host.state.records.map((r) => r.objectid)).toEqual([1, 2, 3]);
+      expect(layer.queryFeatureCount).not.toHaveBeenCalled();
+      expect(layer.queryFeatures).not.toHaveBeenCalled();
+    });
+    test("does not mutate the loaded rows", async () => {
+      const rows = rows25();
+      mockFarmerFields.mockResolvedValue(rows);
+      const before = rows.map((r) => r.uniqueid);
+      await dh.fetchData(farmerHost(makeLayer(), {}, ["maydon DESC", "objectid ASC"]));
+      expect(rows.map((r) => r.uniqueid)).toEqual(before);
+    });
+    test("a null maydon falls back to the server query", async () => {
+      mockFarmerFields.mockResolvedValue([farmerRow(1, null), farmerRow(2, 3)]);
+      const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(2)) });
+      await dh.fetchData(farmerHost(layer));
+      expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+      expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    });
+    test("vh, crop filter, free text, other order or failure use the server", async () => {
+      const cases: Array<[Partial<AgriGraffWidgetState>, string[]?]> = [
+        [{ regionalFilters: reg({ yil: "2024", viloyat: "A", vh: "1" }), vhUniqueids: [] }],
+        [{ regionalFilters: reg({ yil: "2024", viloyat: "A", uzspace: "c" }) }],
+        [{ searchText: "123 extra" }],
+        [{}, ["f_name ASC", "objectid ASC"]],
+      ];
+      for (const [over, order] of cases) {
+        const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(3)) });
+        await dh.fetchData(farmerHost(layer, over, order));
+        expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+      }
+      mockFarmerFields.mockRejectedValue(new Error("down"));
+      const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(3)) });
+      await dh.fetchData(farmerHost(layer));
+      expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    });
+    test("a null scope or a missing out field uses the server", async () => {
+      (resolveTableScope as jest.Mock).mockResolvedValue(null);
+      const a = makeLayer();
+      await dh.fetchData(farmerHost(a));
+      expect(a.queryFeatures).toHaveBeenCalledTimes(1);
+      (resolveTableScope as jest.Mock).mockResolvedValue({ year: "2024", region: 1, district: null });
+      const b = makeLayer();
+      const host = farmerHost(b);
+      (host as unknown as { getDisplayFields: () => string[] }).getDisplayFields = (): string[] => ["uniqueid", "not_loaded"];
+      await dh.fetchData(host);
+      expect(b.queryFeatures).toHaveBeenCalledTimes(1);
+    });
   });
   test("active search without year still queries", async () => {
     const layer = makeLayer();

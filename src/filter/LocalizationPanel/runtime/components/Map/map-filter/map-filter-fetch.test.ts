@@ -78,6 +78,51 @@ describe("fetchDataWithCurrentState", () => {
     expect(countMock).toHaveBeenCalledTimes(1);
   });
 
+  describe("selected farmer with loaded fields", () => {
+    const fields = [
+      { uniqueid: "a", cropId: "3", maydon: 1 },
+      { uniqueid: "b", cropId: "3", maydon: 2 },
+      { uniqueid: "c", cropId: "7", maydon: 3 },
+    ];
+    const farmerHost = (extra: Record<string, unknown> = {}) =>
+      makeFakeHost({
+        buildWhereForLayer: jest.fn(() => "a=1"),
+        setMapNoData: jest.fn(),
+        _farmerMapUniqueIds: ["a", "b", "c"],
+        _farmerFields: fields,
+        getSelectedTurlar: jest.fn(() => []),
+        resolveCropIdForTuri: jest.fn(() => undefined),
+        state: { connectionStatus: "connected", featureLayer: layer(), selectedFarmerInn: "123" },
+        ...extra,
+      });
+
+    it("counts the farmer's fields without any query", async () => {
+      const h = farmerHost();
+      await fetchDataWithCurrentState(h);
+      expect(countMock).not.toHaveBeenCalled();
+      expect(statsMock).not.toHaveBeenCalled();
+      expect(h.state.totalRecordCount).toBe(3);
+    });
+
+    it("applies the crop filter to the field count", async () => {
+      const h = farmerHost({
+        getSelectedTurlar: jest.fn(() => ["Paxta"]),
+        resolveCropIdForTuri: jest.fn(() => "3"),
+      });
+      await fetchDataWithCurrentState(h);
+      expect(countMock).not.toHaveBeenCalled();
+      expect(h.state.totalRecordCount).toBe(2);
+    });
+
+    it("asks the service when a selected crop has no id", async () => {
+      countMock.mockResolvedValue(5);
+      const h = farmerHost({ getSelectedTurlar: jest.fn(() => ["Noma'lum"]) });
+      await fetchDataWithCurrentState(h);
+      expect(countMock).toHaveBeenCalledTimes(1);
+      expect(h.state.totalRecordCount).toBe(5);
+    });
+  });
+
   it("ignores a stale run while facts are pending", async () => {
     let resolve: (v: { count: number }) => void = () => undefined;
     statsMock.mockReturnValue(new Promise((r) => { resolve = r; }));

@@ -8,7 +8,12 @@ jest.mock("../../../../../gis/agri-table-data-source", () => ({
   queryAgriUniqueIdsForFarmerInn: jest.fn(),
 }));
 
+jest.mock("../../../../../data/agri-farmer-fields", () => ({
+  getFarmerFields: jest.fn(),
+}));
+
 import type { ChangeEvent } from "react";
+import { getFarmerFields } from "../../../../../data/agri-farmer-fields";
 import {
   getAgriTableDataLayer,
   queryAgriUniqueIdsForFarmerInn,
@@ -36,6 +41,7 @@ import { agriLog } from "../localization-log";
 
 const layerMock = jest.mocked(getAgriTableDataLayer);
 const farmerIdsMock = jest.mocked(queryAgriUniqueIdsForFarmerInn);
+const farmerFieldsMock = jest.mocked(getFarmerFields);
 
 type FakeQuery = { where?: string; outFields?: string[]; num?: number; orderByFields?: string[]; returnGeometry?: boolean };
 
@@ -421,40 +427,68 @@ describe("graff-search-service", () => {
 
   describe("applyFarmerSearchSelection", () => {
     test("clears ids for blank INN and skips when unmounted", async () => {
-      const host = searchHost({ _farmerMapUniqueIds: ["x"] });
+      const host = searchHost({ _farmerMapUniqueIds: ["x"], _farmerFields: [{ uniqueid: "x", cropId: "1", maydon: 1 }] });
       await applyFarmerSearchSelection(host, " ");
       expect(host._farmerMapUniqueIds).toBeNull();
+      expect(host._farmerFields).toBeNull();
       const unmounted = searchHost({ _isMounted: false });
       await applyFarmerSearchSelection(unmounted, "1");
       expect(farmerIdsMock).not.toHaveBeenCalled();
     });
 
-    test("resolves ids with year/viloyat/tuman scope and re-applies", async () => {
-      farmerIdsMock.mockResolvedValue(["u1", "u2"]);
+    test("loads the farmer's fields once with year/region/district scope and re-applies", async () => {
+      farmerFieldsMock.mockResolvedValue([
+        { uniqueid: "u1", cropId: "3", maydon: 1, attributes: {} },
+        { uniqueid: "u2", cropId: "3", maydon: 2, attributes: {} },
+      ]);
       const host = searchHost({ state: { yil: "2025", tuman: "Asaka", selectedFarmerInn: "111" } });
       await applyFarmerSearchSelection(host, "111");
-      const scope = farmerIdsMock.mock.calls[0][1];
-      expect(scope).toContain("2025");
-      expect(scope).toContain("region = 1703");
-      expect(scope).toContain("district = 17");
+      expect(farmerFieldsMock).toHaveBeenCalledTimes(1);
+      expect(farmerFieldsMock).toHaveBeenCalledWith({ yil: "2025", region: 1703, district: 17, inn: "111" });
+      expect(farmerIdsMock).not.toHaveBeenCalled();
       expect(host._farmerMapUniqueIds).toEqual(["u1", "u2"]);
+      expect(host._farmerFields).toHaveLength(2);
       expect(jest.mocked(host.fetchDataWithCurrentState)).toHaveBeenCalled();
       expect(host._farmerSearchApplying).toBe(false);
     });
 
+    test("omits district when no tuman is selected", async () => {
+      farmerFieldsMock.mockResolvedValue([]);
+      const host = searchHost({
+        state: { yil: "2025", selectedFarmerInn: "111" },
+        buildTumanDistrictClause: () => "",
+      });
+      await applyFarmerSearchSelection(host, "111");
+      expect(farmerFieldsMock).toHaveBeenCalledWith({ yil: "2025", region: 1703, district: null, inn: "111" });
+    });
+
+    test("uses the old id query when the geography is not numeric", async () => {
+      farmerIdsMock.mockResolvedValue(["u9"]);
+      const host = searchHost({
+        state: { yil: "2025", selectedFarmerInn: "111" },
+        buildViloyatRegionClause: () => "viloyat = 'Andijon'",
+      });
+      await applyFarmerSearchSelection(host, "111");
+      expect(farmerFieldsMock).not.toHaveBeenCalled();
+      expect(farmerIdsMock.mock.calls[0][1]).toContain("viloyat = 'Andijon'");
+      expect(host._farmerMapUniqueIds).toEqual(["u9"]);
+      expect(host._farmerFields).toBeNull();
+    });
+
     test("ignores result when selection changed meanwhile", async () => {
-      farmerIdsMock.mockResolvedValue(["u1"]);
-      const host = searchHost({ state: { selectedFarmerInn: "222" } });
+      farmerFieldsMock.mockResolvedValue([{ uniqueid: "u1", cropId: "3", maydon: 1, attributes: {} }]);
+      const host = searchHost({ state: { yil: "2025", selectedFarmerInn: "222" } });
       await applyFarmerSearchSelection(host, "111");
       expect(host._farmerMapUniqueIds).toBeNull();
       expect(jest.mocked(host.broadcastFilterState)).not.toHaveBeenCalled();
     });
 
     test("on failure sets empty ids and broadcasts", async () => {
-      farmerIdsMock.mockRejectedValue(new Error("down"));
-      const host = searchHost({ state: { selectedFarmerInn: "111" } });
+      farmerFieldsMock.mockRejectedValue(new Error("down"));
+      const host = searchHost({ state: { yil: "2025", selectedFarmerInn: "111" }, _farmerFields: [{ uniqueid: "x", cropId: "1", maydon: 1 }] });
       await applyFarmerSearchSelection(host, "111");
       expect(host._farmerMapUniqueIds).toEqual([]);
+      expect(host._farmerFields).toBeNull();
       expect(jest.mocked(host.broadcastFilterState)).toHaveBeenCalled();
       expect(host._farmerSearchApplying).toBe(false);
     });

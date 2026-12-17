@@ -142,6 +142,59 @@ describe("handleMasterFilterChanged data changes", () => {
   });
 });
 
+describe("search state with batched setState", () => {
+  type Patch = Partial<AgriGraffWidgetState>;
+  const batched = (state: Partial<AgriGraffWidgetState>): { host: GraffWidgetHost; flush: () => void } => {
+    const queue: Array<{ patch: Patch; cb?: () => void }> = [];
+    const host = wired(state, {
+      setState: jest.fn((patch: Patch, cb?: () => void) => {
+        queue.push({ patch, cb });
+      }),
+    });
+    const flush = (): void => {
+      const items = queue.splice(0);
+      for (const { patch } of items) (host as unknown as { state: unknown }).state = { ...host.state, ...patch };
+      for (const { cb } of items) cb?.();
+    };
+    return { host, flush };
+  };
+
+  test("clearing the farmer clears search even though the clear event is not yet applied", () => {
+    const { host, flush } = batched({
+      regionalFilters: reg({ yil: "1" }),
+      farmerInn: "123",
+      searchText: "123",
+      isSearchActive: true,
+      searchResultCount: 2,
+    });
+    // external clear event (not yet applied) followed at once by the broadcast
+    host.setState({ searchText: "", isSearchActive: false });
+    handleMasterFilterChanged(host, ev({ filters: { yil: "1" } }));
+    flush();
+    expect(host.state).toMatchObject({ farmerInn: "", searchText: "", isSearchActive: false, searchResultCount: null });
+    expect(asMock(host.scheduleRefresh)).toHaveBeenCalled();
+  });
+
+  test("free-text table search survives an unrelated broadcast", () => {
+    const { host, flush } = batched({
+      regionalFilters: reg({ yil: "1" }),
+      searchText: "abc",
+      isSearchActive: true,
+    });
+    host.setState({ searchText: "abcd" });
+    handleMasterFilterChanged(host, ev({ filters: { yil: "1", turlar: ["Paxta"] } }));
+    flush();
+    expect(host.state).toMatchObject({ searchText: "abcd", isSearchActive: true });
+  });
+
+  test("farmer still present keeps the search", () => {
+    const { host, flush } = batched({ regionalFilters: reg({ yil: "1" }), farmerInn: "123", searchText: "123", isSearchActive: true });
+    handleMasterFilterChanged(host, ev({ filters: { yil: "1", farmerInn: "123", turlar: ["Paxta"] } }));
+    flush();
+    expect(host.state).toMatchObject({ farmerInn: "123", searchText: "123", isSearchActive: true });
+  });
+});
+
 describe("selected polygon handling", () => {
   test("geography change clears selection, graphics and broadcasts deselect", () => {
     const host = wired(

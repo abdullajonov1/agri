@@ -22,6 +22,16 @@ const mockSummary = jest.fn<Promise<CountsResult | null>, [Record<string, unknow
 
 jest.mock("../../gis/vegetation/status/status-counts-summary", () => ({
   queryStatusCountsSummary: (a: Record<string, unknown>) => mockSummary(a),
+  STATUS_CODE_TO_NDVI_STATUS: { 1: "juda_yaxshi", 2: "yaxshi", 3: "orta", 4: "past" },
+}));
+
+const mockFieldStatus = jest.fn<
+  Promise<Array<{ uniqueid: string; statusCode: number }> | null>,
+  [number, string[], string | undefined]
+>();
+
+jest.mock("../../gis/vegetation/status/field-status-summary", () => ({
+  queryFieldStatusByIds: (y: number, ids: string[], key?: string) => mockFieldStatus(y, ids, key),
 }));
 
 import { executeVhBarCompute, type VhBarComputeDeps } from "./vh-bar-compute";
@@ -383,5 +393,95 @@ describe("executeVhBarCompute region path", () => {
     const deps = makeDeps({ state: buxoro });
     await expect(executeVhBarCompute(deps)).resolves.toBeNull();
     expect(deps.log).toHaveBeenCalledWith("computeVhBarData:region-failed", { error: "x" });
+  });
+});
+
+describe("executeVhBarCompute farmer fields", () => {
+  const buxoro = { viloyat: "Buxoro", lockedViloyat: null, tuman: "", yil: "2025" };
+  const farmerFields = [
+    { uniqueid: "u1", cropId: "3", maydon: 2 },
+    { uniqueid: "u2", cropId: "3", maydon: 3 },
+    { uniqueid: "u3", cropId: "7", maydon: 10 },
+    { uniqueid: "u4", cropId: "3", maydon: 1 },
+  ];
+  const farmerDeps = (overrides: Partial<VhBarComputeDeps> = {}): VhBarComputeDeps =>
+    makeDeps({
+      state: buxoro,
+      farmerUniqueIds: ["u1", "u2", "u3", "u4"],
+      farmerFields,
+      farmerKey: "k1",
+      ...overrides,
+    });
+
+  beforeEach(() => {
+    mockFieldStatus.mockReset();
+    mockFieldStatus.mockResolvedValue([
+      { uniqueid: "u1", statusCode: 2 },
+      { uniqueid: "u2", statusCode: 4 },
+      { uniqueid: "u3", statusCode: 2 },
+    ]);
+  });
+
+  test("builds the bar from one status query and sends nothing to raw vegetation data", async () => {
+    const out = await executeVhBarCompute(farmerDeps());
+    expect(mockFieldStatus).toHaveBeenCalledTimes(1);
+    expect(mockFieldStatus).toHaveBeenCalledWith(2025, ["u1", "u2", "u3", "u4"], "k1");
+    expect(mockCounts).not.toHaveBeenCalled();
+    expect(mockSummary).not.toHaveBeenCalled();
+    expect(mockQueryDates).not.toHaveBeenCalled();
+    expect(areaOf(out)["2-Yaxshi"]).toBe(12);
+    expect(areaOf(out)["4-Past"]).toBe(3);
+    // u4 has no status: in no category.
+    expect(out?.totalCount).toBe(15);
+  });
+
+  test("applies the crop filter in memory over the farmer fields", async () => {
+    const out = await executeVhBarCompute(
+      farmerDeps({
+        getChartFilterFlags: () => ({ filterPieByVh: false, filterVhBarByCrop: true }),
+        getSelectedTurlar: () => ["Paxta"],
+        resolveCropIdForTuri: () => "3",
+      }),
+    );
+    // One status query per farmer: the crop filter is applied after it.
+    expect(mockFieldStatus).toHaveBeenCalledWith(2025, ["u1", "u2", "u3", "u4"], "k1");
+    expect(areaOf(out)["2-Yaxshi"]).toBe(2);
+    expect(areaOf(out)["4-Past"]).toBe(3);
+    expect(mockCounts).not.toHaveBeenCalled();
+  });
+
+  test("a crop with none of the farmer's fields gives an empty bar", async () => {
+    const out = await executeVhBarCompute(
+      farmerDeps({
+        getChartFilterFlags: () => ({ filterPieByVh: false, filterVhBarByCrop: true }),
+        getSelectedTurlar: () => ["Bug'doy"],
+        resolveCropIdForTuri: () => "99",
+      }),
+    );
+    expect(out?.totalCount).toBe(0);
+    expect(mockCounts).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["returns null", () => mockFieldStatus.mockResolvedValue(null)],
+    ["rejects", () => mockFieldStatus.mockRejectedValue(new Error("down"))],
+  ])("falls back to the old path when the status query %s", async (_name, arrange) => {
+    arrange();
+    mockQueryDates.mockResolvedValue([]);
+    mockCounts.mockResolvedValue(counts([row("past", 5)]));
+    const out = await executeVhBarCompute(farmerDeps());
+    expect(mockCounts).toHaveBeenCalledTimes(1);
+    expect(areaOf(out)["4-Past"]).toBe(5);
+  });
+
+  test("without a farmer it uses the normal summary bar", async () => {
+    mockQueryDates.mockResolvedValue([]);
+    mockSummary.mockResolvedValue(counts([row("orta", 9)]));
+    const out = await executeVhBarCompute(
+      makeDeps({ state: buxoro, farmerUniqueIds: null, farmerFields: farmerFields }),
+    );
+    expect(mockFieldStatus).not.toHaveBeenCalled();
+    expect(mockSummary).toHaveBeenCalledTimes(1);
+    expect(areaOf(out)["3-O'rta"]).toBe(9);
   });
 });

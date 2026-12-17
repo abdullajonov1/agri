@@ -13,7 +13,9 @@ jest.mock("../../../shared/agri-access-config", () => ({
 
 import { clearAgriPersistentCache } from "../../../data/agri-persistent-cache";
 import {
+  fieldStatusByIdsCache,
   fieldStatusIdsCache,
+  queryFieldStatusByIds,
   queryFieldStatusUniqueIds,
 } from "./field-status-summary";
 
@@ -31,6 +33,7 @@ beforeEach(() => {
   getAccessWhereMock.mockReset();
   getAccessWhereMock.mockReturnValue("1=1");
   fieldStatusIdsCache.clear();
+  fieldStatusByIdsCache.clear();
   localStorage.clear();
   clearAgriPersistentCache();
 });
@@ -101,5 +104,61 @@ describe("queryFieldStatusUniqueIds", () => {
   test("zero rows returns empty array", async () => {
     esriRequestMock.mockResolvedValue({ data: { features: [] } });
     expect(await queryFieldStatusUniqueIds(BASE)).toEqual([]);
+  });
+});
+
+describe("queryFieldStatusByIds", () => {
+  const statusRows = (pairs: Array<[string, number]>) => ({
+    data: {
+      features: pairs.map(([uniqueid, status_code]) => ({
+        attributes: { uniqueid, status_code },
+      })),
+    },
+  });
+
+  test("posts one query for year and ids and maps rows", async () => {
+    esriRequestMock.mockResolvedValue(statusRows([["a", 1], ["b", 4]]));
+    const res = await queryFieldStatusByIds(2025, ["a", "b", "a"], "farmer-1");
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+    const [url, options] = esriRequestMock.mock.calls[0];
+    expect(url).toMatch(/\/query$/);
+    expect(options.method).toBe("post");
+    expect(options.query.where).toBe("year = 2025 AND uniqueid IN ('a','b')");
+    expect(options.query.outFields).toBe("uniqueid,status_code");
+    expect(res).toEqual([
+      { uniqueid: "a", statusCode: 1 },
+      { uniqueid: "b", statusCode: 4 },
+    ]);
+  });
+
+  test("splits ids into chunks of 1000", async () => {
+    esriRequestMock.mockResolvedValue(statusRows([]));
+    const ids = Array.from({ length: 2500 }, (_, i) => `id${i}`);
+    await queryFieldStatusByIds(2025, ids, "big");
+    expect(esriRequestMock).toHaveBeenCalledTimes(3);
+  });
+
+  test("caches by the farmer key", async () => {
+    esriRequestMock.mockResolvedValue(statusRows([["a", 2]]));
+    await queryFieldStatusByIds(2025, ["a"], "k");
+    await queryFieldStatusByIds(2025, ["a"], "k");
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+    await queryFieldStatusByIds(2025, ["a"], "other");
+    expect(esriRequestMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("returns null on a service error and does not cache it", async () => {
+    esriRequestMock.mockResolvedValue({ data: { error: { message: "boom" } } });
+    expect(await queryFieldStatusByIds(2025, ["a"], "k")).toBeNull();
+    expect(await queryFieldStatusByIds(2025, ["a"], "k")).toBeNull();
+    expect(esriRequestMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("returns null for an invalid year and empty for no ids or denied access", async () => {
+    expect(await queryFieldStatusByIds(1800, ["a"], "k")).toBeNull();
+    expect(await queryFieldStatusByIds(2025, [], "k")).toEqual([]);
+    getAccessWhereMock.mockReturnValue("1=0");
+    expect(await queryFieldStatusByIds(2025, ["a"], "k")).toEqual([]);
+    expect(esriRequestMock).not.toHaveBeenCalled();
   });
 });

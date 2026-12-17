@@ -152,6 +152,7 @@ describe("vh-bar-prep", () => {
     const host = makeFakeHost({
       state: { viloyat: "A", selectedFarmerInn: "123" },
       _farmerMapUniqueIds: ["f1"],
+      _farmerFields: [{ uniqueid: "f1", cropId: "3", maydon: 2 }],
       makeVhBarDateGeoKey: () => "a|",
       prefetchVhStatusUniqueIds: prefetch,
       resolveCropIdForTuri: () => "9",
@@ -159,6 +160,8 @@ describe("vh-bar-prep", () => {
     await expect(executeComputeVhBarData(host)).resolves.toBe(BAR);
     const args = computeMock.mock.calls[0][0];
     expect(args.farmerUniqueIds).toEqual(["f1"]);
+    expect(args.farmerFields).toEqual([{ uniqueid: "f1", cropId: "3", maydon: 2 }]);
+    expect(args.farmerKey).toContain("123");
     expect(args.isMounted()).toBe(true);
     args.setVhBarUsedDate("2025-06-01");
     expect(host._vhBarUsedDate).toBe("2025-06-01");
@@ -182,6 +185,7 @@ describe("vh-bar-prep", () => {
     const host = makeFakeHost({ _farmerMapUniqueIds: ["f1"], makeVhBarDateGeoKey: () => "" });
     await executeComputeVhBarData(host);
     expect(computeMock.mock.calls[0][0].farmerUniqueIds).toBeNull();
+    expect(computeMock.mock.calls[0][0].farmerFields).toBeNull();
   });
 
   describe("publishVhBarPartial", () => {

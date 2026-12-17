@@ -1,3 +1,12 @@
+const mockRecord = jest.fn();
+jest.mock("../../../../gis/agri-table-data-source", () => ({
+  queryAgriRecordByUniqueId: (id: string): unknown => mockRecord(id),
+}));
+const mockScope = jest.fn();
+jest.mock("../../../../data/agri-table-facts", () => ({
+  resolveTableScope: (f: unknown): unknown => mockScope(f),
+}));
+
 import type { GraffWidgetHost } from "../graff-host";
 import type { AgriGraffWidgetState, RecordData } from "../graff-state";
 import {
@@ -133,6 +142,49 @@ describe("resolveTablePageForUniqueid", () => {
     } as unknown as __esri.FeatureLayer;
     return { layer, queryFeatures, queryFeatureCount };
   };
+
+  beforeEach(() => {
+    mockRecord.mockReset();
+    mockRecord.mockResolvedValue(null);
+    mockScope.mockReset();
+    mockScope.mockResolvedValue({ year: "2024", region: 1727, district: null, cropIds: [] });
+  });
+
+  const filtered = { viloyat: "A", tuman: "", yil: "2024", uzspace: "", vh: "" };
+
+  test("uses the loaded record instead of the find query", async () => {
+    mockRecord.mockResolvedValue({ objectid: 50, yil: "2024", region: "1727" });
+    const { layer, queryFeatures, queryFeatureCount } = makeLayer([], 25);
+    const host = makeHost({ featureLayer: layer, regionalFilters: filtered });
+    await expect(resolveTablePageForUniqueid(host, "U")).resolves.toBe(3);
+    expect(queryFeatures).not.toHaveBeenCalled();
+    expect(queryFeatureCount).toHaveBeenCalledTimes(1);
+    expect(queryFeatureCount).toHaveBeenCalledWith({ where: "(year=2024) AND (objectid < 50)" });
+  });
+
+  test("falls back to the find query when the record is in another region", async () => {
+    mockRecord.mockResolvedValue({ objectid: 50, yil: "2024", region: "1735" });
+    const { layer, queryFeatures } = makeLayer([{ features: [{ attributes: { objectid: 60 } }] }], 0);
+    const host = makeHost({ featureLayer: layer, regionalFilters: filtered });
+    await resolveTablePageForUniqueid(host, "U");
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  test("falls back to the find query when a farmer filter is active", async () => {
+    mockRecord.mockResolvedValue({ objectid: 50, yil: "2024", region: "1727" });
+    const { layer, queryFeatures } = makeLayer([{ features: [{ attributes: { objectid: 60 } }] }], 0);
+    const host = makeHost({ featureLayer: layer, regionalFilters: filtered, farmerInn: "1" });
+    await resolveTablePageForUniqueid(host, "U");
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  test("falls back to the find query when the record is missing", async () => {
+    const { layer, queryFeatures } = makeLayer([{ features: [{ attributes: { objectid: 60 } }] }], 0);
+    const host = makeHost({ featureLayer: layer, regionalFilters: filtered });
+    await resolveTablePageForUniqueid(host, "U");
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
+  });
 
   test("null without layer or id", async () => {
     await expect(resolveTablePageForUniqueid(makeHost(), "U")).resolves.toBeNull();

@@ -1,4 +1,5 @@
 import {
+  aggregateFarmerFieldStatus,
   aggregateVhRowsByPolygonArea,
   aggregateVhServiceRows,
   buildEmptyVhBarData,
@@ -116,5 +117,59 @@ describe("buildVhBarComputeKey", () => {
     expect(parsed.yil).toBe("");
     expect(parsed.farmerInn).toBe("");
     expect(parsed.ndviDateLocked).toBe(false);
+  });
+});
+
+describe("aggregateFarmerFieldStatus", () => {
+  const names = { 1: "juda_yaxshi", 2: "yaxshi", 3: "orta", 4: "past" };
+  const byCat = (data: ReturnType<typeof aggregateFarmerFieldStatus>) =>
+    Object.fromEntries(data.categories.map((c) => [c.category, c]));
+
+  test("sums maydon and counts fields per status code", () => {
+    const data = aggregateFarmerFieldStatus(
+      [
+        { uniqueid: "a", maydon: 2.5 },
+        { uniqueid: "b", maydon: 1.5 },
+        { uniqueid: "c", maydon: 4 },
+      ],
+      [
+        { uniqueid: "a", statusCode: 2 },
+        { uniqueid: "b", statusCode: 2 },
+        { uniqueid: "c", statusCode: 4 },
+      ],
+      names,
+    );
+    expect(data.totalCount).toBe(8);
+    expect(byCat(data)["2-Yaxshi"]).toMatchObject({ count: 4, fieldCount: 2 });
+    expect(byCat(data)["4-Past"]).toMatchObject({ count: 4, fieldCount: 1 });
+  });
+
+  test("fields without a status or with an unknown code are in no category", () => {
+    const data = aggregateFarmerFieldStatus(
+      [
+        { uniqueid: "a", maydon: 2 },
+        { uniqueid: "b", maydon: 3 },
+        { uniqueid: "c", maydon: 5 },
+      ],
+      [
+        { uniqueid: "a", statusCode: 1 },
+        { uniqueid: "c", statusCode: 9 },
+      ],
+      names,
+    );
+    expect(data.totalCount).toBe(2);
+  });
+
+  test("matches ids ignoring braces and case, and counts a field once", () => {
+    const data = aggregateFarmerFieldStatus(
+      [{ uniqueid: "{ABC}", maydon: 2 }],
+      [
+        { uniqueid: "abc", statusCode: 1 },
+        { uniqueid: "abc", statusCode: 3 },
+      ],
+      names,
+    );
+    expect(data.totalCount).toBe(2);
+    expect(byCat(data)["1-Juda yaxshi"]).toMatchObject({ count: 2, fieldCount: 1 });
   });
 });
