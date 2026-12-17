@@ -25,10 +25,17 @@ import { asStatisticDefinitions } from "../shared/agri-plain-object";
 import { agroV5Log } from "./agri-debug-log";
 import { withHeavyQuerySlot } from "../data/agri-query-scheduler";
 import {
-  AGRI_PERSIST_TTL_MS,
-  getAgriPersistentCache,
-  setAgriPersistentCache,
-} from "../data/agri-persistent-cache";
+  resetAgriTableCatalog,
+  type AgriRepublicRow,
+  type AgriTuriCropMappingRow,
+} from "./agri-table-catalog";
+
+export {
+  queryAgriRepublicRows,
+  queryAgriTableYears,
+  queryAgriTuriCropMappings,
+} from "./agri-table-catalog";
+export type { AgriRepublicRow, AgriTuriCropMappingRow };
 
 /** esri Query plus the REST paging props the JS API typings omit. */
 type AgriTableQuery = __esri.Query & {
@@ -411,26 +418,14 @@ export interface AgriRegionDistrictMappingRow {
   count: number;
 }
 
-export interface AgriTuriCropMappingRow {
-  turi: string;
-  cropId: string;
-}
-
 let agriRegionDistrictMappingsPromise: Promise<
   AgriRegionDistrictMappingRow[]
 > | null = null;
-/** Crop names/ids and years of the table, from one grouped query. */
-interface AgriTableCatalog {
-  crops: AgriTuriCropMappingRow[];
-  years: string[];
-}
-let agriTableCatalogPromise: Promise<AgriTableCatalog> | null = null;
-const CATALOG_CACHE_NS = "table-catalog";
 
 /** Drop cached mapping promises (they bake in the access WHERE). */
 export function resetAgriTableMappingCaches(): void {
   agriRegionDistrictMappingsPromise = null;
-  agriTableCatalogPromise = null;
+  resetAgriTableCatalog();
   agriRecordCache.clear();
 }
 
@@ -502,72 +497,6 @@ export async function queryAgriRegionDistrictMappings(): Promise<
     });
   }
   return agriRegionDistrictMappingsPromise;
-}
-
-/** One `yil,turi,crop_id` group query → distinct crop pairs and distinct years. */
-async function fetchAgriTableCatalog(where: string): Promise<AgriTableCatalog> {
-  const { layer } = await getAgriTableDataLayer();
-  const query = layer.createQuery();
-  query.where = where;
-  query.groupByFieldsForStatistics = ["yil", "turi", "crop_id"];
-  query.outStatistics = asStatisticDefinitions([
-    {
-      statisticType: "count",
-      onStatisticField: layer.objectIdField || "objectid",
-      outStatisticFieldName: "cnt",
-    },
-  ]);
-  query.returnGeometry = false;
-
-  const result = await layer.queryFeatures(query);
-  const crops = new Map<string, AgriTuriCropMappingRow>();
-  const years = new Set<string>();
-  for (const feature of result?.features ?? []) {
-    const attrs = featureAttributeBag(feature);
-    const yil = String(attrs.yil ?? "").trim();
-    const turi = String(attrs.turi ?? "").trim();
-    const cropId = String(attrs.crop_id ?? "").trim();
-    if (yil) years.add(yil);
-    if (turi && cropId) crops.set(`${turi}|${cropId}`, { turi, cropId });
-  }
-  agriTableLog("tableCatalog:success", { crops: crops.size, years: years.size });
-  return { crops: Array.from(crops.values()), years: Array.from(years).sort() };
-}
-
-/** Catalog shared by all panels: in memory, then saved in the browser for 1 hour. */
-function getAgriTableCatalog(): Promise<AgriTableCatalog> {
-  if (!agriTableCatalogPromise) {
-    const where = withAgriTableAccessWhere("1=1");
-    const saved = getAgriPersistentCache<AgriTableCatalog>(CATALOG_CACHE_NS, where);
-    if (Array.isArray(saved?.crops) && Array.isArray(saved?.years)) {
-      agriTableCatalogPromise = Promise.resolve(saved);
-      return agriTableCatalogPromise;
-    }
-    agriTableCatalogPromise = fetchAgriTableCatalog(where)
-      .then((catalog) => {
-        if (catalog.crops.length && catalog.years.length) {
-          setAgriPersistentCache(CATALOG_CACHE_NS, where, catalog, AGRI_PERSIST_TTL_MS);
-        }
-        return catalog;
-      })
-      .catch((err: unknown) => {
-        agriTableCatalogPromise = null;
-        throw err;
-      });
-  }
-  return agriTableCatalogPromise;
-}
-
-/** Distinct turi → crop_id pairs from Agri_table_data. */
-export async function queryAgriTuriCropMappings(): Promise<
-  AgriTuriCropMappingRow[]
-> {
-  return (await getAgriTableCatalog()).crops;
-}
-
-/** Distinct `yil` values of Agri_table_data, ascending. */
-export async function queryAgriTableYears(): Promise<string[]> {
-  return (await getAgriTableCatalog()).years;
 }
 
 /** One Agri_table row behind a uniqueid: its crop and registered hectares. */

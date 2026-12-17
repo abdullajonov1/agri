@@ -3,7 +3,11 @@
  * Stats, crop pie and region bars are selected from these rows in memory
  * (see agri-table-facts-select.ts) instead of each issuing its own query.
  */
-import { getAgriTableDataLayer } from "../gis/agri-table-data-source";
+import {
+  getAgriTableDataLayer,
+  queryAgriRepublicRows,
+} from "../gis/agri-table-data-source";
+import { getAccessWhere } from "../shared/agri-access-config";
 import { agroV5Log } from "../gis/agri-debug-log";
 import { wrapStatsWhereWithAccess } from "../controller/agri-where-builder";
 import { makeRegionDistrictKey } from "../filter/localization/geo-keys";
@@ -142,11 +146,46 @@ function toFactRow(
   };
 }
 
+/** National rows of one year from the first-load catalog (turi variants merged); empty = not available. */
+async function getRepublicFacts(year: string): Promise<TableFactRow[]> {
+  if (getAccessWhere() !== "1=1") return [];
+  // A failed catalog must not fail the totals: the caller then runs one facts query.
+  const rows =
+    (await queryAgriRepublicRows().catch((e: unknown): null => {
+      agroV5Log("table-facts:catalog-failed", {
+        message: e instanceof Error ? e.message : String(e),
+      });
+      return null;
+    })) ?? [];
+  const merged = new Map<string, TableFactRow>();
+  for (const r of rows) {
+    if (r.year !== year) continue;
+    const key = `${r.region}|${r.viloyat}|${r.cropId}`;
+    const prev = merged.get(key);
+    merged.set(key, {
+      region: r.region,
+      viloyat: r.viloyat,
+      district: null,
+      tuman: "",
+      cropId: r.cropId,
+      ha: (prev?.ha ?? 0) + r.ha,
+      yieldSum: (prev?.yieldSum ?? 0) + r.yieldSum,
+      yieldCount: (prev?.yieldCount ?? 0) + r.yieldCount,
+      count: (prev?.count ?? 0) + r.count,
+    });
+  }
+  return Array.from(merged.values());
+}
+
 export async function getTableFacts(
   year: string,
   region: number | null,
   opts: { lockedViloyat?: string } = {},
 ): Promise<TableFactRow[]> {
+  if (region === null) {
+    const fromCatalog = await getRepublicFacts(year);
+    if (fromCatalog.length) return fromCatalog;
+  }
   const base =
     `yil = '${year}'` + (region === null ? "" : ` AND region = '${region}'`);
   const where = wrapStatsWhereWithAccess(base, Boolean(opts.lockedViloyat));
