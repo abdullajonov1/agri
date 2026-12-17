@@ -2,7 +2,7 @@ import type { GraffDataServiceHost } from "./regional-timeseries";
 import { stripUniqueidBraces } from "../../../../data/agri-uniqueid-sql";
 import { graffLog } from "../graff-log";
 import { describeThrown, thrownMessage } from "../graff-guards";
-import { warmPolygonApiConnection, type VegetationIndiceType, fetchPolygonAvailableDates, type PolygonExportImageResult, resolveExportImageWithDateWalk, getExportImageSeasonMonths } from "../../../../gis/agri-polygon-api-source";
+import { type VegetationIndiceType, fetchPolygonAvailableDates, type PolygonExportImageResult, resolveExportImageWithDateWalk, getExportImageSeasonMonths } from "../../../../gis/agri-polygon-api-source";
 import { buildGraffPolygonSeriesScopeKey } from "../../../../data/agri-graff-stats";
 import { canConsumeGraffPolygonDashboardPack } from "../../../../data/agri-dashboard-pack-apply";
 import { matchGraffPolygonDashboardPack } from "../../../../data/agri-dashboard-pack-match";
@@ -53,9 +53,6 @@ export const fetchGraffVegetationData = async (host: GraffDataServiceHost) => {
       year,
       progressive: true,
     });
-
-    // Warm TLS/DNS while series loads so export-image is not cold.
-    warmPolygonApiConnection();
 
     // ── Phase 1: ArcGIS series only — unblock Index chart ASAP ──────────
     // Do NOT await /available-dates here. That REST call used to gate the
