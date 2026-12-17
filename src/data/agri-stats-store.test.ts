@@ -15,6 +15,7 @@ jest.mock("../gis/agri-vegetation-data-source", () => ({
 import {
   clearAgriStatsStoreCache,
   getOutStatisticCached,
+  getGroupedStatsCached,
   getOutStatisticCachedNullable,
   getPieCategoryStatsCached,
   getRegionGroupFeaturesCached,
@@ -249,5 +250,32 @@ describe("getOutStatisticCached(Nullable)", () => {
         onStatisticField: "x",
       }),
     ).resolves.toBeNull();
+  });
+});
+
+describe("getGroupedStatsCached", () => {
+  test("queries once for identical grouped specs and caches the result", async () => {
+    queryMock.mockResolvedValue(features([{ region: 1, n: 2 }]));
+    const layer = makeLayer();
+    const opts = {
+      layer,
+      where: "yil = '2026'",
+      groupBy: ["region"],
+      outStatistics: [
+        { statisticType: "count" as const, onStatisticField: "objectid", outStatisticFieldName: "n" },
+      ],
+    };
+
+    const [a, b] = await Promise.all([getGroupedStatsCached(opts), getGroupedStatsCached(opts)]);
+    const c = await getGroupedStatsCached(opts);
+
+    expect(queryMock).toHaveBeenCalledTimes(1);
+    expect(a).toEqual(b);
+    expect(c[0].attributes?.n).toBe(2);
+    expect(queryMock.mock.calls[0][1]).toMatchObject({
+      where: "yil = '2026'",
+      groupByFieldsForStatistics: ["region"],
+      returnGeometry: false,
+    });
   });
 });
