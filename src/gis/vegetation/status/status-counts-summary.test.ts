@@ -16,6 +16,7 @@ import {
   buildStatusCountsWhere,
   mapStatusCountRows,
   queryStatusCountsSummary,
+  statusCountsRegionCache,
   statusCountsSummaryCache,
 } from "./status-counts-summary";
 
@@ -26,6 +27,7 @@ beforeEach(() => {
   getAccessWhereMock.mockReset();
   getAccessWhereMock.mockReturnValue("1=1");
   statusCountsSummaryCache.clear();
+  statusCountsRegionCache.clear();
   localStorage.clear();
   clearAgriPersistentCache();
 });
@@ -116,9 +118,88 @@ describe("queryStatusCountsSummary", () => {
     expect(await queryStatusCountsSummary(BASE)).toBeNull();
     expect(esriRequestMock).toHaveBeenCalledTimes(2);
   });
-  test("zero features returns null", async () => {
+  test("zero features is a successful empty answer (no fallback)", async () => {
     esriRequestMock.mockResolvedValue({ data: { features: [] } });
-    expect(await queryStatusCountsSummary(BASE)).toBeNull();
+    expect(await queryStatusCountsSummary(BASE)).toEqual({
+      rows: [],
+      startDate: "",
+      endDate: "",
+    });
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+  });
+  test("region with zero rows is empty after a single request", async () => {
+    esriRequestMock.mockResolvedValue({ data: { features: [] } });
+    const res = await queryStatusCountsSummary({ ...BASE, region: 3 });
+    expect(res).toEqual({ rows: [], startDate: "", endDate: "" });
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+  });
+  test("region error returns null", async () => {
+    esriRequestMock.mockRejectedValue(new Error("net"));
+    expect(await queryStatusCountsSummary({ ...BASE, region: 3 })).toBeNull();
+  });
+});
+
+describe("queryStatusCountsSummary region grouping", () => {
+  const row = (d: string, c: string, s: number, n: number, a: number) => ({
+    attributes: {
+      district_id: d,
+      crop_id: c,
+      status_code: s,
+      field_count_sum: n,
+      area_ha_sum: a,
+    },
+  });
+  const features = [
+    row("11", "10", 1, 2, 20),
+    row("11", "20", 1, 3, 30),
+    row("11", "10", 2, 1, 5),
+    row("12", "10", 1, 4, 40),
+    row("12", "20", 2, 6, 60),
+  ];
+  test("region, district and crop share one request", async () => {
+    esriRequestMock.mockResolvedValue({ data: { features } });
+    const region = await queryStatusCountsSummary({ ...BASE, region: 1 });
+    const district = await queryStatusCountsSummary({ ...BASE, region: 1, district: 11 });
+    const crop = await queryStatusCountsSummary({
+      ...BASE,
+      region: 1,
+      district: 11,
+      cropIds: ["10"],
+    });
+    expect(esriRequestMock).toHaveBeenCalledTimes(1);
+    expect(esriRequestMock.mock.calls[0][1].query.groupByFieldsForStatistics).toBe(
+      "district_id,crop_id,status_code",
+    );
+    expect(region?.rows).toEqual([
+      { ndvi_status: "juda_yaxshi", count: 9, areaHa: 90, uniqueIds: [] },
+      { ndvi_status: "yaxshi", count: 7, areaHa: 65, uniqueIds: [] },
+    ]);
+    expect(district?.rows).toEqual([
+      { ndvi_status: "juda_yaxshi", count: 5, areaHa: 50, uniqueIds: [] },
+      { ndvi_status: "yaxshi", count: 1, areaHa: 5, uniqueIds: [] },
+    ]);
+    expect(crop?.rows).toEqual([
+      { ndvi_status: "juda_yaxshi", count: 2, areaHa: 20, uniqueIds: [] },
+      { ndvi_status: "yaxshi", count: 1, areaHa: 5, uniqueIds: [] },
+    ]);
+  });
+  test("2000 or more rows fall back to the exact query", async () => {
+    const many = Array.from({ length: 2000 }, (_, i) => row("11", String(i), 1, 1, 1));
+    esriRequestMock
+      .mockResolvedValueOnce({ data: { features: many } })
+      .mockResolvedValueOnce({
+        data: {
+          features: [{ attributes: { status_code: 3, field_count_sum: 1, area_ha_sum: 2 } }],
+        },
+      });
+    const res = await queryStatusCountsSummary({ ...BASE, region: 1, district: 11 });
+    expect(esriRequestMock).toHaveBeenCalledTimes(2);
+    expect(esriRequestMock.mock.calls[1][1].query.groupByFieldsForStatistics).toBe(
+      "status_code",
+    );
+    expect(res?.rows).toEqual([
+      { ndvi_status: "orta", count: 1, areaHa: 2, uniqueIds: [] },
+    ]);
   });
   test("access 1=0 returns empty rows without request", async () => {
     getAccessWhereMock.mockReturnValue("1=0");
