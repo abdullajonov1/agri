@@ -105,8 +105,42 @@ async function queryAllPages(
   return allFeatures;
 }
 
+const MAX_CACHE_ENTRIES_PER_LAYER = 50;
+
+/** Outlines never change in a session: share resolved / in-flight results. */
+const outlineCache = new WeakMap<FeatureLayer, Map<string, Promise<unknown>>>();
+
+/** Cache `load()` per layer + key; rejected or empty results are dropped. */
+function cachedPerLayer<T>(
+  layer: FeatureLayer,
+  key: string,
+  load: () => Promise<T>,
+  isEmpty: (value: T) => boolean,
+): Promise<T> {
+  const perLayer = outlineCache.get(layer) ?? new Map<string, Promise<unknown>>();
+  outlineCache.set(layer, perLayer);
+  const hit = perLayer.get(key);
+  if (hit) return hit as Promise<T>;
+  if (perLayer.size >= MAX_CACHE_ENTRIES_PER_LAYER) {
+    const oldest = perLayer.keys().next().value;
+    if (oldest !== undefined) perLayer.delete(oldest);
+  }
+  const pending = load().then(
+    (value) => {
+      if (isEmpty(value) && perLayer.get(key) === pending) perLayer.delete(key);
+      return value;
+    },
+    (err: unknown) => {
+      if (perLayer.get(key) === pending) perLayer.delete(key);
+      throw err;
+    },
+  );
+  perLayer.set(key, pending);
+  return pending;
+}
+
 /** Full rings first; on failure / no rows retry once with a generalized offset. */
-async function queryOutlineFeatures(
+async function queryOutlineFeaturesUncached(
   opts: PagedQueryOptions,
   view: AdminBoundaryView | null | undefined,
 ): Promise<Graphic[]> {
@@ -147,6 +181,21 @@ async function queryOutlineFeatures(
     );
   }
   return features;
+}
+
+async function queryOutlineFeatures(
+  opts: PagedQueryOptions,
+  view: AdminBoundaryView | null | undefined,
+): Promise<Graphic[]> {
+  if (opts.geometry) return queryOutlineFeaturesUncached(opts, view);
+  const key = `${opts.where}|${opts.outFields.join(",")}`;
+  const features = await cachedPerLayer(
+    opts.queryLayer,
+    key,
+    () => queryOutlineFeaturesUncached(opts, view),
+    (list) => list.length === 0,
+  );
+  return features.slice();
 }
 
 function collectLabelFields(queryLayer: FeatureLayer, wanted: boolean): string[] {
@@ -259,15 +308,20 @@ async function queryFallbackExtent(
   spatialRelationship: SpatialRelationship,
 ): Promise<Extent | null> {
   try {
-    const query = queryLayer.createQuery();
-    query.where = where && where !== "1=0" ? where : "1=1";
-    if (geometry) {
-      query.geometry = geometry;
-      query.spatialRelationship = spatialRelationship;
-    }
-    query.returnGeometry = true;
-    const extent = (await queryLayer.queryExtent(query))?.extent;
-    if (isValidMapExtent(extent)) return extent;
+    const effectiveWhere = where && where !== "1=0" ? where : "1=1";
+    const run = async (): Promise<Extent | null> => {
+      const query = queryLayer.createQuery();
+      query.where = effectiveWhere;
+      if (geometry) {
+        query.geometry = geometry;
+        query.spatialRelationship = spatialRelationship;
+      }
+      query.returnGeometry = true;
+      const extent = (await queryLayer.queryExtent(query))?.extent;
+      return isValidMapExtent(extent) ? extent : null;
+    };
+    if (geometry) return await run();
+    return await cachedPerLayer(queryLayer, `extent|${effectiveWhere}`, run, (e) => !e);
   } catch {
     /* extent is optional — callers fall back to the feature extent / null */
   }
@@ -351,11 +405,18 @@ export async function queryLayerExtentOnly(
 ): Promise<Extent | null> {
   if (!queryLayer || !where || where === "1=0") return null;
   try {
-    const query = queryLayer.createQuery();
-    query.where = where;
-    query.returnGeometry = true;
-    const extent = (await queryLayer.queryExtent(query))?.extent;
-    if (isValidMapExtent(extent)) return extent;
+    return await cachedPerLayer(
+      queryLayer,
+      `extent|${where}`,
+      async () => {
+        const query = queryLayer.createQuery();
+        query.where = where;
+        query.returnGeometry = true;
+        const extent = (await queryLayer.queryExtent(query))?.extent;
+        return isValidMapExtent(extent) ? extent : null;
+      },
+      (e) => !e,
+    );
   } catch {
     /* unreachable / bad WHERE — caller tries the next attempt or gives up */
   }

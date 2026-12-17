@@ -63,12 +63,33 @@ async function loadFsBorderLayer(
   }
 }
 
+/** Positive feature counts per layer and WHERE (outlines never change in a session). */
+const positiveCounts = new WeakMap<FeatureLayer, Map<string, number>>();
+
+async function countForAttempt(layer: FeatureLayer, where: string): Promise<number> {
+  const cached = positiveCounts.get(layer)?.get(where);
+  if (cached !== undefined) return cached;
+  const countQuery: __esri.Query | __esri.QueryProperties = layer.createQuery?.() || {};
+  countQuery.where = where;
+  const count = await layer.queryFeatureCount(countQuery);
+  if (count > 0) {
+    const perLayer = positiveCounts.get(layer) ?? new Map<string, number>();
+    perLayer.set(where, count);
+    positiveCounts.set(layer, perLayer);
+  }
+  return count;
+}
+
 /** Show the layer filtered to `attempt.where` and label it. */
 function applyFsAttempt(
   map: EsriMap,
   layer: FeatureLayer,
   attempt: DistrictWhereAttempt,
 ): void {
+  if (layer.definitionExpression === attempt.where && layer.visible) {
+    bringToFront(map, layer);
+    return;
+  }
   layer.definitionExpression = attempt.where;
   layer.visible = true;
   const labelField =
@@ -108,10 +129,7 @@ async function tryFsAttempts(
   for (const attempt of attempts) {
     if (!attempt.where || attempt.where === "1=0") continue;
     try {
-      const countQuery: __esri.Query | __esri.QueryProperties =
-        layer.createQuery?.() || {};
-      countQuery.where = attempt.where;
-      const count = await layer.queryFeatureCount(countQuery);
+      const count = await countForAttempt(layer, attempt.where);
       // Reject expressions that clearly include neighboring viloyats.
       if (count <= 0 || count > maxCount) {
         agroV5Log(

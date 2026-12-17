@@ -9,6 +9,7 @@ import type Graphic from "esri/Graphic";
 import type Geometry from "esri/geometry/Geometry";
 import type EsriMap from "esri/Map";
 import type Layer from "esri/layers/Layer";
+import { getQueryUrl } from "../feature-layer/query-cache";
 import type { AgriAttributes } from "../agri-layer-types";
 import type { AdminBoundaryView } from "./boundary-modules";
 
@@ -328,7 +329,9 @@ export function buildDistrictLabelingInfo(
   ];
 }
 
-const trimSlash = (url: unknown): string => String(url || "").replace(/\/$/, "");
+/** Comparable service URL: esri moves a trailing `/N` into `layerId`. */
+const comparableUrl = (layer: { url?: unknown; layerId?: unknown }): string =>
+  getQueryUrl(layer as Parameters<typeof getQueryUrl>[0]).replace(/\/query$/, "");
 
 export function ensureDistrictFsBorderLayer(
   map: EsriMap,
@@ -337,7 +340,7 @@ export function ensureDistrictFsBorderLayer(
   visible: boolean,
 ): FeatureLayer | null {
   let layer = findLayerById<FeatureLayer>(map, AGRI_DISTRICT_FS_LAYER_ID);
-  if (layer && trimSlash(layer.url) !== trimSlash(url)) {
+  if (layer && comparableUrl(layer) !== comparableUrl({ url })) {
     removeLayerSafely(map, layer);
     layer = null;
   }
@@ -377,8 +380,8 @@ export function clearDistrictFsBorderLayer(map: EsriMap | null | undefined): voi
   const existing = findLayerById<FeatureLayer>(map, AGRI_DISTRICT_FS_LAYER_ID);
   if (!existing) return;
   try {
-    existing.definitionExpression = "1=0";
     existing.visible = false;
+    existing.definitionExpression = "1=0";
   } catch {
     /* layer destroyed — removal below still runs */
   }
