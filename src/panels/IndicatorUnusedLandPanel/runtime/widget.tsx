@@ -14,6 +14,7 @@ import {
 } from "../../../controller/agri-where-builder";
 import { buildTurlarSqlClause } from "../../../shared/agri-crop-labels";
 import { combineAccessWhereIfFieldsExist } from "../../../shared/agri-access-config";
+import { getLandFacts, getLandScope, selectLandSum } from "../../../data/agri-land-facts";
 import { bindMasterFilter } from "../../../data/agri-filter-bus";
 import { queryIndicatorOutStatNullable } from "../../../data/agri-indicator-stats";
 import { normalizeTurlarListSql } from "../../../data/agri-turlar";
@@ -320,6 +321,27 @@ export default class AgriIndicatorUnusedLand extends React.PureComponent<
     }
   }
 
+  /** Land-facts sum by region/district code; null when facts are unavailable. */
+  private async readFactsValue(): Promise<{ value: number | null } | null> {
+    const { yil, viloyat, tuman, lockedViloyat } = this.state;
+    try {
+      const scope = await getLandScope({
+        yil,
+        viloyat,
+        tuman,
+        lockedViloyat: lockedViloyat ?? undefined,
+      });
+      if (!scope) return null;
+      const rows = await getLandFacts("unused", yil);
+      if (!rows) return null;
+      return {
+        value: selectLandSum(rows, { region: scope.region, district: scope.district }),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private readonly fetchValue = async (): Promise<void> => {
     const { layer, connectionStatus, yil } = this.state;
     if (!layer || connectionStatus !== "connected") return;
@@ -350,6 +372,19 @@ export default class AgriIndicatorUnusedLand extends React.PureComponent<
         return;
       }
       if (!this._isMounted || requestId !== this._requestId) return;
+      if (!this.state.uniqueid) {
+        const facts = await this.readFactsValue();
+        if (!this._isMounted || requestId !== this._requestId) return;
+        if (facts) {
+          const v = facts.value;
+          this.setState({
+            value: v != null && Number.isFinite(v) ? v : null,
+            loading: false,
+            error: null,
+          });
+          return;
+        }
+      }
       const where = this.buildWhere(yearField);
       if (!where) {
         this.setState({ value: null, loading: false, error: null });

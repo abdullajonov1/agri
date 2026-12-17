@@ -14,6 +14,7 @@ import {
   eqAposSmart,
   normalizeApos,
 } from "../../../data/agri-sql";
+import { getLandFacts, getLandScope, selectLandSum } from "../../../data/agri-land-facts";
 import { bindMasterFilter } from "../../../data/agri-filter-bus";
 import { getTuriCropLookupKey } from "../../../shared/agri-crop-labels";
 import { queryIndicatorOutStat } from "../../../data/agri-indicator-stats";
@@ -352,6 +353,31 @@ export default class AgriIndicatorReserveLand extends React.PureComponent<
     }
   }
 
+  /** Land-facts sum by region/district code and crop; null when facts are unavailable. */
+  private async readFactsValue(): Promise<{ value: number | null } | null> {
+    const { yil, viloyat, tuman, turlar, lockedViloyat } = this.state;
+    try {
+      const scope = await getLandScope({
+        yil,
+        viloyat,
+        tuman,
+        lockedViloyat: lockedViloyat ?? undefined,
+      });
+      if (!scope) return null;
+      const rows = await getLandFacts("reserve", yil);
+      if (!rows) return null;
+      return {
+        value: selectLandSum(rows, {
+          region: scope.region,
+          district: scope.district,
+          turlar,
+        }),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private readonly fetchValue = async (): Promise<void> => {
     const { layer, connectionStatus, yil } = this.state;
     if (!layer || connectionStatus !== "connected") return;
@@ -373,6 +399,19 @@ export default class AgriIndicatorReserveLand extends React.PureComponent<
         return;
       }
       if (!this._isMounted || requestId !== this._requestId) return;
+      if (!this.state.uniqueid) {
+        const facts = await this.readFactsValue();
+        if (!this._isMounted || requestId !== this._requestId) return;
+        if (facts) {
+          const v = facts.value ?? 0;
+          this.setState({
+            value: Number.isFinite(v) ? v : 0,
+            loading: false,
+            error: null,
+          });
+          return;
+        }
+      }
       const cropFilterRequested = this.state.turlar.length > 0;
       const cropIdMap = cropFilterRequested
         ? await this.getCropIdMap(layer)
