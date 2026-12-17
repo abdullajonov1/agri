@@ -27,6 +27,7 @@ import {
   resolveRegionNotificationName,
   updateNotificationScrollHint,
 } from "./notifications-service";
+import { setAgriCacheOn } from "../../../../../shared/agri-cache-switch";
 
 const peekMock = jest.mocked(peekVegetationRecentDayRegionCounts);
 const queryMock = jest.mocked(queryVegetationRecentDayRegionCounts);
@@ -318,5 +319,29 @@ describe("notifications-service", () => {
       updateNotificationScrollHint(unmounted);
       expect(unmounted.setState).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("notifications cache switch", () => {
+  afterEach(() => setAgriCacheOn(true));
+  const loadedHost = (load: jest.Mock): ReturnType<typeof makeFakeHost> =>
+    makeFakeHost({
+      loadNotificationFeed: load,
+      _notificationWidgetsReady: true,
+      _notificationLoadStarted: true,
+      state: { notificationDays: DAYS },
+    });
+
+  test("cache off: opening the bell asks again even with days in memory", () => {
+    setAgriCacheOn(false);
+    const load = jest.fn(() => Promise.resolve());
+    onNotificationsMenuOpened(loadedHost(load));
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  test("cache on: opening the bell with days in memory does not ask again", () => {
+    const load = jest.fn(() => Promise.resolve());
+    onNotificationsMenuOpened(loadedHost(load));
+    expect(load).not.toHaveBeenCalled();
   });
 });

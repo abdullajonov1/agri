@@ -1,3 +1,6 @@
+import { resetResultCachesIfOff, setAgriCacheOn } from "../../shared/agri-cache-switch";
+import { vegetationRecentDaysCache } from "../vegetation/veg-base";
+import { vegetationSummaryDatesCache } from "../vegetation/veg-summary-series";
 import {
   cacheKey,
   flLog,
@@ -5,6 +8,7 @@ import {
   isValidMapExtent,
   layerLabel,
   pruneTimedCache,
+  queryCountCache,
   stableCachePayload,
 } from "./query-cache";
 import { makeLayer } from "./__test-utils__/fake-layer";
@@ -99,5 +103,36 @@ describe("flLog", () => {
     localStorage.setItem("agri_fl_data_debug", "1");
     flLog("phase", { a: 1 });
     expect(spy).toHaveBeenCalledWith("[AgriFLData]", "phase", { a: 1 });
+  });
+});
+
+describe("result caches follow the cache switch", () => {
+  const fill = (): void => {
+    queryCountCache.set("k", { expires: Date.now() + 1000, value: Promise.resolve(1) });
+    vegetationSummaryDatesCache.set("k", Promise.resolve(["2026-01-01"]));
+    vegetationRecentDaysCache.set("k", Promise.resolve([]));
+  };
+
+  afterEach(() => {
+    setAgriCacheOn(true);
+  });
+
+  test("cache off empties result maps of several files so the next call queries again", () => {
+    fill();
+    setAgriCacheOn(false);
+    fill();
+    resetResultCachesIfOff();
+    expect(queryCountCache.size).toBe(0);
+    expect(vegetationSummaryDatesCache.size).toBe(0);
+    expect(vegetationRecentDaysCache.size).toBe(0);
+  });
+
+  test("cache on clears nothing", () => {
+    setAgriCacheOn(true);
+    fill();
+    resetResultCachesIfOff();
+    expect(queryCountCache.size).toBe(1);
+    expect(vegetationSummaryDatesCache.size).toBe(1);
+    expect(vegetationRecentDaysCache.size).toBe(1);
   });
 });

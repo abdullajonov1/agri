@@ -8,6 +8,7 @@ jest.mock("../../../../../../gis/agri-vegetation-data-source", () => ({
   queryVegetationUniqueIdsForStatus: jest.fn(() => Promise.resolve(["u1"])),
 }));
 
+import { resetResultCachesIfOff, setAgriCacheOn } from "../../../../../../shared/agri-cache-switch";
 import { executeVhBarCompute } from "../../../../../localization/vh-bar-compute";
 import { syncMasterFilterSnapshot } from "../../../../../../data/agri-filter-store";
 import { queryVegetationUniqueIdsForStatus } from "../../../../../../gis/agri-vegetation-data-source";
@@ -186,6 +187,59 @@ describe("vh-bar-prep", () => {
     await executeComputeVhBarData(host);
     expect(computeMock.mock.calls[0][0].farmerUniqueIds).toBeNull();
     expect(computeMock.mock.calls[0][0].farmerFields).toBeNull();
+  });
+
+  describe("calendar dates of the current geography", () => {
+    const setup = (): { host: ReturnType<typeof makeFakeHost>; geo: { key: string } } => {
+      const geo = { key: "a|" };
+      const host = makeFakeHost({ makeVhBarDateGeoKey: () => geo.key });
+      return { host, geo };
+    };
+
+    test("are handed to the next compute of the same geography (crop change)", async () => {
+      computeMock.mockResolvedValue(BAR);
+      const { host } = setup();
+      await executeComputeVhBarData(host);
+      expect(computeMock.mock.calls[0][0].knownDates).toBeNull();
+      computeMock.mock.calls[0][0].setState({ ndviDateOptions: ["2025-06-01"] });
+      await executeComputeVhBarData(host);
+      expect(computeMock.mock.calls[1][0].knownDates).toEqual(["2025-06-01"]);
+    });
+
+    test("are not reused for another geography", async () => {
+      computeMock.mockResolvedValue(BAR);
+      const { host, geo } = setup();
+      await executeComputeVhBarData(host);
+      computeMock.mock.calls[0][0].setState({ ndviDateOptions: ["2025-06-01"] });
+      geo.key = "b|";
+      await executeComputeVhBarData(host);
+      expect(computeMock.mock.calls[1][0].knownDates).toBeNull();
+    });
+  });
+
+  describe("cache switched off", () => {
+    afterEach(() => { setAgriCacheOn(true); });
+
+    test("finished bars are computed again after a user action", async () => {
+      const exec = jest.fn(() => Promise.resolve(BAR));
+      const host = makeFakeHost({ makeVhBarComputeKey: () => "k", executeComputeVhBarData: exec });
+      await computeVhBarData(host);
+      setAgriCacheOn(false);
+      resetResultCachesIfOff();
+      await computeVhBarData(host);
+      expect(exec).toHaveBeenCalledTimes(2);
+    });
+
+    test("status id lists are dropped, but not while a status is selected", () => {
+      const host = makeFakeHost({ state: { vh: "Past" } });
+      setVhUniqueIdCacheEntry(host, "k", ["u1"]);
+      setAgriCacheOn(false);
+      resetResultCachesIfOff();
+      expect(host._vhUniqueIdCache).toEqual({ k: ["u1"] });
+      host.state = { ...host.state, vh: "" };
+      resetResultCachesIfOff();
+      expect(host._vhUniqueIdCache).toEqual({});
+    });
   });
 
   describe("publishVhBarPartial", () => {

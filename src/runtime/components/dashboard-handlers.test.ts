@@ -4,6 +4,8 @@ import * as handlers from "./dashboard-handlers";
 import * as accessCfg from "../../shared/agri-access-config";
 import * as urls from "../../shared/agri-service-urls";
 import * as cache from "../../data/agri-dashboard-cache-clear";
+import * as sw from "../../shared/agri-cache-switch";
+import * as persist from "../../data/agri-persistent-cache";
 import type { DashboardWidgetHost } from "../dashboard-host";
 
 jest.mock("jimu-core", () => ({
@@ -165,6 +167,25 @@ describe("lifecycle", () => {
     expect(cache.clearDashboardCaches).toHaveBeenCalled();
     raf.mockRestore();
     dispatchOn.mockRestore();
+  });
+
+  test("cache off: mount clears browser storage once and installs the action reset until unmount", () => {
+    const { host } = prep();
+    jest.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1);
+    const clearStorage = jest.spyOn(persist, "clearAgriPersistentCache").mockImplementation(() => undefined);
+    const clearMemory = jest.fn();
+    sw.setAgriCacheOn(false);
+    sw.onCacheOffReset(clearMemory);
+    clearMemory.mockClear();
+    handlers.componentDidMount(host);
+    expect(clearStorage).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(clearMemory).toHaveBeenCalledTimes(1);
+    handlers.componentWillUnmount(host);
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(clearMemory).toHaveBeenCalledTimes(1);
+    sw.setAgriCacheOn(true);
+    clearStorage.mockRestore();
   });
 
   test("opening the compare popup collapses an open indicator drawer", () => {

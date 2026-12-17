@@ -3,6 +3,7 @@ import {
   getFieldFeatureByUniqueid,
   hasFullFieldFeature,
 } from "./field-feature-cache";
+import { resetResultCachesIfOff, setAgriCacheOn } from "../shared/agri-cache-switch";
 
 type Obj = Record<string, unknown>;
 
@@ -137,5 +138,29 @@ describe("hasFullFieldFeature", () => {
     expect(hasFullFieldFeature(g({ attributes: { objectid: 1 } }), ["*"])).toBe(false);
     expect(hasFullFieldFeature(g(feat), ["other"])).toBe(false);
     expect(hasFullFieldFeature(null, ["*"])).toBe(false);
+  });
+});
+
+describe("field feature cache switch", () => {
+  beforeEach(() => clearFieldFeatureCache());
+  afterEach(() => setAgriCacheOn(true));
+
+  test("cache off: asks again after a reset", async () => {
+    setAgriCacheOn(false);
+    const { layer, wheres } = makeLayer(() => [feat]);
+    await getFieldFeatureByUniqueid(layer, "abc");
+    await getFieldFeatureByUniqueid(layer, "abc");
+    expect(wheres).toHaveLength(1);
+    resetResultCachesIfOff();
+    await getFieldFeatureByUniqueid(layer, "abc");
+    expect(wheres).toHaveLength(2);
+  });
+
+  test("cache on: a reset does not ask again", async () => {
+    const { layer, wheres } = makeLayer(() => [feat]);
+    await getFieldFeatureByUniqueid(layer, "abc");
+    resetResultCachesIfOff();
+    await getFieldFeatureByUniqueid(layer, "abc");
+    expect(wheres).toHaveLength(1);
   });
 });

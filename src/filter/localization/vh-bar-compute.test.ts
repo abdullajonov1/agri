@@ -121,6 +121,15 @@ describe("executeVhBarCompute status-counts summary", () => {
     expect(deps.prefetchVhStatusUniqueIds).toHaveBeenCalledWith("2025-09-30");
   });
 
+  test("known calendar dates of this geography are reused without a query", async () => {
+    mockSummary.mockResolvedValue(counts([row("yaxshi", 70, 7)]));
+    const deps = makeDeps({ state: buxoro, knownDates: ["2025-09-20", "2025-09-30"] });
+    await executeVhBarCompute(deps);
+    await flush();
+    expect(mockQueryDates).not.toHaveBeenCalled();
+    expect(deps.setVhBarUsedDate).toHaveBeenCalledWith("2025-09-30");
+  });
+
   test("unmounted before dates resolve makes no setState", async () => {
     let resolveDates: (d: string[]) => void = () => undefined;
     mockQueryDates.mockReturnValue(new Promise<string[]>((r) => (resolveDates = r)));

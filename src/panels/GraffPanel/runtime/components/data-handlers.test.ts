@@ -26,6 +26,7 @@ import { asMock, makeStubHost } from "../__test-utils__/stub-host";
 import type { GraffWidgetHost } from "../graff-host";
 import type { AgriGraffWidgetState } from "../graff-state";
 import * as dh from "./data-handlers";
+import { resetResultCachesIfOff, setAgriCacheOn } from "../../../../shared/agri-cache-switch";
 import { resolveTableScope } from "../../../../data/agri-table-facts";
 
 type Regional = AgriGraffWidgetState["regionalFilters"];
@@ -768,5 +769,40 @@ describe("url and field resolvers", () => {
     expect(dh.getPolygonJoinFieldName(wired())).toBe("uniqueid");
     expect(dh.getPolygonJoinFieldName(wired({ featureLayer: { fields: [{ name: "UniqueID" }] } as unknown as __esri.FeatureLayer }))).toBe("UniqueID");
     expect(dh.getPolygonJoinFieldName(wired({ featureLayer: { fields: [{ name: "x" }] } as unknown as __esri.FeatureLayer }))).toBe("uniqueid");
+  });
+});
+
+describe("table count and page cache switch", () => {
+  beforeEach(() => {
+    mockFacts.mockReset();
+    mockFacts.mockResolvedValue(null);
+  });
+  afterEach(() => setAgriCacheOn(true));
+  const setup = (): { layer: FakeLayer; host: GraffWidgetHost } => {
+    const layer = makeLayer({
+      queryFeatureCount: jest.fn(() => Promise.resolve(5)),
+      queryFeatures: jest.fn(() => Promise.resolve({ features: [{ attributes: { OID: 1, uniqueid: "u1" } }] })),
+    });
+    return { layer, host: wired({ connectionStatus: "connected", viewMode: "table", regionalFilters: reg({ yil: "2024" }), featureLayer: asLayer(layer) }) };
+  };
+
+  test("cache off: a reset makes the next fetch ask the server again", async () => {
+    setAgriCacheOn(false);
+    const { layer, host } = setup();
+    await dh.fetchData(host);
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+    resetResultCachesIfOff();
+    await dh.fetchData(host);
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(2);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(2);
+  });
+
+  test("cache on: a reset does not ask again", async () => {
+    const { layer, host } = setup();
+    await dh.fetchData(host);
+    resetResultCachesIfOff();
+    await dh.fetchData(host);
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
   });
 });

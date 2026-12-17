@@ -113,6 +113,20 @@ describe("export-image-knowledge", () => {
     k.syncExportImageKnowledgeFromStorage(true);
     expect(k.isRegionDateWithoutImagery(7, "2024-05-05")).toBe(true);
   });
+
+  test("cache off: knowledge is neither written to nor read from storage", () => {
+    const sw = jest.requireActual<typeof import("../../shared/agri-cache-switch")>(
+      "../../shared/agri-cache-switch",
+    );
+    sw.setAgriCacheOn(false);
+    try {
+      const k = loadFresh();
+      k.rememberExportImageSeasonMonths("{U1}", [3, 4], 6);
+      expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    } finally {
+      sw.setAgriCacheOn(true);
+    }
+  });
 });
 
 export {};

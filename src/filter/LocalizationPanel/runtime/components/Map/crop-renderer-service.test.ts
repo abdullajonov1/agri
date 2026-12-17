@@ -24,6 +24,7 @@ import {
   resetCropRenderer,
   syncCropRenderer,
 } from "./crop-renderer-service";
+import { resetResultCachesIfOff, setAgriCacheOn } from "../../../../../shared/agri-cache-switch";
 
 type TestLayer = AgriMapLayer & {
   isGroup?: boolean;
@@ -294,5 +295,35 @@ describe("crop-renderer-service", () => {
       applyInstantCropPaletteNoRefresh(makeFakeHost({ state: { cropRendererMode: "on" }, getCropRendererTargetLayers: () => [] }));
       expect(layer.renderer).toBeUndefined();
     });
+  });
+});
+
+describe("crop names cache switch", () => {
+  afterEach(() => setAgriCacheOn(true));
+  const okFeatures = { features: [{ attributes: { turi: "Paxta" } }] };
+  const setup = (): { host: ReturnType<typeof makeFakeHost>; layer: TestLayer; queryFeatures: jest.Mock } => {
+    const queryFeatures = jest.fn(() => Promise.resolve(okFeatures));
+    const host = makeFakeHost({ cropDistinctCacheKey: (l, f, w) => `${l.url}|${f}|${w}` });
+    const layer = mkLayer({ url: "https://x/sw/0", queryFeatures } as Partial<TestLayer>);
+    return { host, layer, queryFeatures };
+  };
+
+  test("cache off: asks again after a reset", async () => {
+    setAgriCacheOn(false);
+    const { host, layer, queryFeatures } = setup();
+    await queryDistinctCropValues(host, layer, "turi", "1=1");
+    await queryDistinctCropValues(host, layer, "turi", "1=1");
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
+    resetResultCachesIfOff();
+    await queryDistinctCropValues(host, layer, "turi", "1=1");
+    expect(queryFeatures).toHaveBeenCalledTimes(2);
+  });
+
+  test("cache on: a reset does not ask again", async () => {
+    const { host, layer, queryFeatures } = setup();
+    await queryDistinctCropValues(host, layer, "turi", "1=1");
+    resetResultCachesIfOff();
+    await queryDistinctCropValues(host, layer, "turi", "1=1");
+    expect(queryFeatures).toHaveBeenCalledTimes(1);
   });
 });

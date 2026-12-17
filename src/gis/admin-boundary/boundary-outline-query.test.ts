@@ -425,6 +425,8 @@ describe("drawLoadedOutline", () => {
   });
 });
 
+import { resetResultCachesIfOff, setAgriCacheOn } from "../../shared/agri-cache-switch";
+
 export type { Extent };
 
 describe("outline query cache", () => {
@@ -499,5 +501,37 @@ describe("outline query cache", () => {
     expect(queryExtent).toHaveBeenCalledTimes(1);
     await queryLayerExtentOnly(layer, "a=2");
     expect(queryExtent).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("outline query cache switch", () => {
+  afterEach(() => setAgriCacheOn(true));
+  const runWhere = (layer: FeatureLayer) =>
+    queryAndDrawOutline({
+      queryLayer: layer,
+      outlineLayer: outlineLayer().layer,
+      Graphic: GraphicCls,
+      where: "soato = 9",
+      view: null,
+      outlineWidth: 2,
+      bordersVisible: true,
+    });
+
+  test("cache off: asks again after a reset, shares inside one action", async () => {
+    setAgriCacheOn(false);
+    const { layer, queries } = fakeQueryLayer([{ features: [feat({ OID: 1 })] }]);
+    await Promise.all([runWhere(layer), runWhere(layer)]);
+    expect(queries).toHaveLength(1);
+    resetResultCachesIfOff();
+    await runWhere(layer);
+    expect(queries).toHaveLength(2);
+  });
+
+  test("cache on: a reset does not ask again", async () => {
+    const { layer, queries } = fakeQueryLayer([{ features: [feat({ OID: 1 })] }]);
+    await runWhere(layer);
+    resetResultCachesIfOff();
+    await runWhere(layer);
+    expect(queries).toHaveLength(1);
   });
 });
