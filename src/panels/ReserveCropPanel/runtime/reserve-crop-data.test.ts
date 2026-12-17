@@ -20,6 +20,19 @@ const mockMappings = jest.fn();
 jest.mock("../../../gis/agri-table-data-source", () => ({
   queryAgriTuriCropMappings: (): Promise<unknown[]> => mockMappings() as Promise<unknown[]>,
 }));
+const mockScope = jest.fn();
+const mockFacts = jest.fn();
+jest.mock("../../../data/agri-land-facts", () => ({
+  getLandScope: (...a: unknown[]): Promise<unknown> => mockScope(...a) as Promise<unknown>,
+  getLandFacts: (...a: unknown[]): Promise<unknown> => mockFacts(...a) as Promise<unknown>,
+  selectLandCropRows: (
+    rows: { region: number; district: number; cropId: string; turi: string; ha: number }[],
+    o: { region: number | null; district: number | null },
+  ): unknown[] =>
+    rows
+      .filter((r) => (o.region == null || r.region === o.region) && (o.district == null || r.district === o.district))
+      .map(({ cropId, turi, ha }) => ({ cropId, turi, ha })),
+}));
 jest.mock("jimu-arcgis", () => ({ loadArcGISJSAPIModules: jest.fn() }));
 jest.mock("../../../shared/agri-access-config", () => ({
   ...jest.requireActual("../../../shared/agri-access-config"),
@@ -73,6 +86,43 @@ describe("queryReserveCropRows", () => {
   beforeEach(() => {
     mockGroup.mockReset();
     mockMappings.mockReset();
+    mockScope.mockReset().mockResolvedValue(null);
+    mockFacts.mockReset().mockResolvedValue(null);
+  });
+
+  describe("from the shared land facts", () => {
+    const facts = [
+      { region: 1, district: 11, cropId: "10", turi: "Paxta", ha: 5 },
+      { region: 1, district: 12, cropId: "10", turi: "Paxta", ha: 3 },
+      { region: 2, district: 21, cropId: "6", turi: "Bug'doy", ha: 4 },
+    ];
+
+    it("sends no layer query and merges rows for the republic", async () => {
+      mockScope.mockResolvedValue({ year: "2026", region: null, district: null, turlar: [] });
+      mockFacts.mockResolvedValue(facts);
+      const rows = await queryReserveCropRows(SCOPE);
+      expect(rows.map(({ crop, maydon }) => ({ crop, maydon }))).toEqual([
+        { crop: "Paxta", maydon: 8 },
+        { crop: "Bug'doy", maydon: 4 },
+      ]);
+      expect(rows[0].where).toContain("turi IN ('Paxta')");
+      expect(mockGroup).not.toHaveBeenCalled();
+    });
+
+    it("narrows to a district and matches the total of its facts", async () => {
+      mockScope.mockResolvedValue({ year: "2026", region: 1, district: 12, turlar: [] });
+      mockFacts.mockResolvedValue(facts);
+      const rows = await queryReserveCropRows(SCOPE);
+      expect(rows.map((r) => r.maydon)).toEqual([3]);
+      expect(mockGroup).not.toHaveBeenCalled();
+    });
+
+    it("falls back to the layer query when the facts are null", async () => {
+      mockScope.mockResolvedValue({ year: "2026", region: null, district: null, turlar: [] });
+      mockGroup.mockResolvedValue([row("Paxta", "10", 5)]);
+      await expect(queryReserveCropRows(SCOPE)).resolves.toMatchObject([{ maydon: 5 }]);
+      expect(mockGroup).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("groups Agri_reserve_land by crop, summing maydon", async () => {

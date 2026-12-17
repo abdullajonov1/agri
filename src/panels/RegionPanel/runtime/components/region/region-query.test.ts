@@ -34,6 +34,26 @@ jest.mock("../../../../../gis/agri-reserve-land-data-source", () => ({
   getAgriReserveLandLayer: async (): Promise<unknown> => ({ layer: mockReserveLayer }),
 }));
 
+const mockLandScope = jest.fn();
+const mockLandFacts = jest.fn();
+jest.mock("../../../../../data/agri-land-facts", () => ({
+  getLandScope: (...a: unknown[]): Promise<unknown> => mockLandScope(...a) as Promise<unknown>,
+  getLandFacts: (...a: unknown[]): Promise<unknown> => mockLandFacts(...a) as Promise<unknown>,
+  selectLandRegionRows: (
+    rows: { region: number; tuman: string; district: number; ha: number }[],
+    o: { region: number | null; regionNames: Record<number, string> },
+  ): unknown => {
+    const list = rows
+      .filter((r) => o.region == null || r.region === o.region)
+      .map((r) => ({ name: o.region == null ? o.regionNames[r.region] : r.tuman, maydon: r.ha }));
+    return { rows: list, totalArea: list.reduce((s, r) => s + r.maydon, 0) };
+  },
+}));
+jest.mock("../../../../../data/agri-bootstrap", () => ({
+  getAgriDashboardBootstrap: (): Promise<unknown> =>
+    Promise.resolve({ regionDistrictRows: [{ region: 1, viloyat: "Andijon" }, { region: 2, viloyat: "Buxoro" }] }),
+}));
+
 import type { DataSource } from "jimu-core";
 import type { JimuMapView } from "jimu-arcgis";
 import type { RegionWidgetHost } from "../../region-host";
@@ -363,13 +383,56 @@ describe("fetchRegionalData", () => {
     expect(h.queryAggregates).toHaveBeenCalledWith("viloyat", "W", "region");
   });
 
-  it("still queries the reserve layer in reserve mode", async () => {
-    mockGetTableStats.mockResolvedValue({ rows: [] });
-    const h = withHost({ reserveMode: true });
-    await fetchRegionalData(h);
-    expect(mockGetTableStats).not.toHaveBeenCalled();
-    expect(h.queryAggregates).toHaveBeenCalledWith("viloyat", "W", "region");
-    expect(h.state.regionalData.totalArea).toBe(40);
+  describe("reserve mode", () => {
+    const facts = [
+      { region: 1, district: 11, tuman: "Asaka", ha: 30 },
+      { region: 1, district: 12, tuman: "Xo'jaobod", ha: 10 },
+      { region: 2, district: 21, tuman: "Kogon", ha: 5 },
+    ];
+    beforeEach(() => {
+      mockLandScope.mockReset().mockResolvedValue({ year: "2024", region: null, district: null, turlar: [] });
+      mockLandFacts.mockReset().mockResolvedValue(facts);
+    });
+
+    it("builds region bars from the land facts without a layer query", async () => {
+      const h = withHost({ reserveMode: true });
+      await fetchRegionalData(h);
+      expect(mockGetTableStats).not.toHaveBeenCalled();
+      expect(h.queryAggregates).not.toHaveBeenCalled();
+      expect(mockLandFacts).toHaveBeenCalledWith("reserve", "2024");
+      expect(h.state.regionalData.viloyatlar.map((r) => [r.name, r.maydon])).toEqual([
+        ["Andijon", 30],
+        ["Andijon", 10],
+        ["Buxoro", 5],
+      ]);
+      expect(h.state.regionalData.totalArea).toBe(45);
+    });
+
+    it("builds district bars for a drilled region with the same total", async () => {
+      mockLandScope.mockResolvedValue({ year: "2024", region: 1, district: null, turlar: [] });
+      const h = withHost({ reserveMode: true, selectedViloyatForDrillDown: "Andijon" });
+      await fetchRegionalData(h);
+      expect(h.queryAggregates).not.toHaveBeenCalled();
+      expect(h.state.regionalData.tumanlar.map((r) => r.name)).toEqual(["Asaka", "Xo'jaobod"]);
+      expect(h.state.regionalData.totalArea).toBe(40);
+    });
+
+    it.each([
+      ["no scope", () => mockLandScope.mockResolvedValue(null)],
+      ["no facts", () => mockLandFacts.mockResolvedValue(null)],
+    ])("falls back to the layer query on %s", async (_n, arrange) => {
+      arrange();
+      const h = withHost({ reserveMode: true });
+      await fetchRegionalData(h);
+      expect(h.queryAggregates).toHaveBeenCalledWith("viloyat", "W", "region");
+      expect(h.state.regionalData.totalArea).toBe(40);
+    });
+
+    it("falls back when a drilled region has no code", async () => {
+      const h = withHost({ reserveMode: true, selectedViloyatForDrillDown: "X" });
+      await fetchRegionalData(h);
+      expect(h.queryAggregates).toHaveBeenCalledWith("tuman", "W", "district");
+    });
   });
 
   it("reports a load error", async () => {
