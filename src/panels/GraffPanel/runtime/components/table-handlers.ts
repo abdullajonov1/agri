@@ -4,6 +4,7 @@ import { resolveTableScope } from "../../../../data/agri-table-facts";
 import { extractGraffYearToken } from "../../../../data/agri-graff-date";
 import { queryAgriRecordByUniqueId } from "../../../../gis/agri-table-data-source";
 import { getLockedViloyat } from "../../../../shared/agri-access-config";
+import { findFarmerRowPage } from "./farmer-page";
 
 export const scrollSelectedRowIntoCenter = (host: GraffWidgetHost): void => {
   const container = host.tableContainerRef.current;
@@ -62,29 +63,6 @@ export const scheduleScrollSelectedRowIntoCenter = (host: GraffWidgetHost): void
 export const buildUniqueidWhere = (host: GraffWidgetHost, uniqueid: string): string =>
   buildUniqueidPlainOrBracedWhere(uniqueid);
 
-/**
- * Where the database puts NULL areas (first or last) differs by engine; the
- * table's own first row tells. Same ORDER BY as getTableOrderByFields.
- */
-async function nullsSortFirst(
-  layer: __esri.FeatureLayer,
-  whereClause: string,
-  maydonField: string,
-  oidField: string,
-  desc: boolean,
-): Promise<boolean> {
-  const q = layer.createQuery();
-  q.where = whereClause;
-  q.outFields = [maydonField];
-  q.orderByFields = [`${maydonField} ${desc ? "DESC" : "ASC"}`, `${oidField} ASC`];
-  q.returnGeometry = false;
-  q.num = 1;
-  const first = (await layer.queryFeatures(q))?.features?.[0];
-  if (!first) return false;
-  const value: unknown = first.attributes?.[maydonField];
-  return value === null || value === undefined;
-}
-
 /** True when the table WHERE is only year + region + district (no farmer, search, VH or crop). */
 export function isGeographyOnlyFilter(host: GraffWidgetHost): boolean {
   const regional = host.state.regionalFilters;
@@ -139,8 +117,11 @@ export async function resolveTablePageForUniqueid(host: GraffWidgetHost, uniquei
   const layer = host.state.featureLayer;
   if (!layer || !uniqueid) return null;
 
-  const whereClause = host.buildWhereClause();
   const oidField = layer.objectIdField || "objectid";
+  const farmerRowPage = await findFarmerRowPage(host, uniqueid, oidField);
+  if (farmerRowPage !== null) return farmerRowPage;
+
+  const whereClause = host.buildWhereClause();
   const idWhere = host.buildUniqueidWhere(uniqueid);
 
   try {
@@ -195,7 +176,8 @@ export async function resolveTablePageForUniqueid(host: GraffWidgetHost, uniquei
     let beforeWhere = `(${whereClause}) AND (${oidField} < ${oid})`;
     if (host.state.tableSort?.column === "maydon" && maydonField) {
       const desc = host.state.tableSort.order === "desc";
-      const nullsFirst = await nullsSortFirst(layer, whereClause, maydonField, oidField, desc);
+      // PostgreSQL (verified live): empty values come first descending, last ascending.
+      const nullsFirst = desc;
       const raw = attrs[maydonField];
       const maydonNum = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
       let before: string;

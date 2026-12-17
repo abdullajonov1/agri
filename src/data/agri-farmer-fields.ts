@@ -30,7 +30,6 @@ export interface FarmerFieldsParams {
   inn: string;
 }
 
-const PAGE_SIZE = 2000;
 const MAX_PAGES = 50;
 const CACHE_MAX = 20;
 export const FARMER_FIELD_OUT_FIELDS: readonly string[] = [
@@ -78,9 +77,10 @@ async function fetchFields(where: string): Promise<FarmerFieldRow[]> {
       outFields: [...FARMER_FIELD_OUT_FIELDS],
       orderByFields: ["objectid ASC"],
       returnGeometry: false,
-      resultRecordCount: PAGE_SIZE,
+      resultType: "standard",
     });
     const features = result?.features ?? [];
+    const previousObjectId = lastObjectId;
     for (const feature of features) {
       const attributes = (feature.attributes ?? {}) as Record<string, unknown>;
       const field = toField(attributes);
@@ -88,7 +88,8 @@ async function fetchFields(where: string): Promise<FarmerFieldRow[]> {
       const objectId = Number(attributes.objectid);
       if (Number.isFinite(objectId) && objectId > lastObjectId) lastObjectId = objectId;
     }
-    if (features.length < PAGE_SIZE) break;
+    const hasMore = result?.exceededTransferLimit === true;
+    if (!hasMore || features.length === 0 || lastObjectId === previousObjectId) break;
   }
   return fields;
 }

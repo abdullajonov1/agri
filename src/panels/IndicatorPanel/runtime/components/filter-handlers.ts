@@ -168,6 +168,8 @@ export const handleMasterFilterChanged = (host: IndicatorWidgetHost, event: Even
     : normalizeIdList(d.vhUniqueids);
   const prevVhStatusAreaHa = host._vhStatusAreaHa ?? null;
   host._vhStatusAreaHa = readVhStatusAreaHa(d, nextVh, nextTurlar);
+  host._vhIsYearSummary =
+    !String(filters.farmerInn || "").trim() && filters.ndviDateLocked !== true;
   const nextBarField = filters.barCategoryField ?? null;
   const nextBarValue = filters.barCategoryValue ?? null;
   const nextUniqueid = filters.polygonMode

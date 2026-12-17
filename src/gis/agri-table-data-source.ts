@@ -35,6 +35,7 @@ export {
   queryAgriRepublicRows,
   queryAgriTableYears,
   queryAgriTuriCropMappings,
+  queryAgriTuriValues,
 } from "./agri-table-catalog";
 export type { AgriRepublicRow, AgriTuriCropMappingRow };
 

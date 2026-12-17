@@ -5,7 +5,6 @@
 import { buildTumanEqualsSql } from "../../../../../../data/agri-sql";
 import {
   getAgriTableDataLayer,
-  queryAgriRegionDistrictMappings,
   type AgriRegionDistrictMappingRow,
 } from "../../../../../../gis/agri-table-data-source";
 import { getAgriCropPlanLayer } from "../../../../../../gis/agri-crop-plan-data-source";
@@ -16,6 +15,7 @@ import {
   cropPlanScopeWhere,
   layerField,
   layerFieldNames,
+  loadReportMappings,
   readNum,
   readStr,
   reportLog,
@@ -149,7 +149,7 @@ export async function queryFarmerRows(scope: ReportScope): Promise<FarmerRow[]> 
   if (!tuman) return [];
   const [{ layer }, mappings] = await Promise.all([
     getAgriCropPlanLayer(),
-    queryAgriRegionDistrictMappings(),
+    loadReportMappings(scope),
   ]);
   const L = layer as unknown as LayerLike;
   const area = layerField(L, "areaha", "maydon");

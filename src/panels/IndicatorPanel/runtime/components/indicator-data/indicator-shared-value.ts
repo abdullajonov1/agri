@@ -1,7 +1,9 @@
 import type { IndicatorWidgetHost } from "../../indicator-host";
 import { FILTER_FIELDS } from "../../indicator-constants";
 import { canConsumeIndicatorDashboardPack } from "../../../../../data/agri-dashboard-pack-apply";
-import { getTableStats } from "../../../../../data/agri-table-facts";
+import { getTableStats, resolveTableScope } from "../../../../../data/agri-table-facts";
+import { VH_TO_NDVI_STATUS } from "../../../../../filter/localization/vh-constants";
+import { queryStatusCountsSummary } from "../../../../../gis/vegetation/status/status-counts-summary";
 import { queryAgriRecordByUniqueId } from "../../../../../gis/agri-table-data-source";
 import { agriVhIndicatorLog } from "../../../../../gis/agri-debug-log";
 import { getTuriCropLookupKey } from "../../../../../shared/agri-crop-labels";
@@ -63,6 +65,34 @@ const resolveTableValue = async (host: IndicatorWidgetHost): Promise<number | nu
 };
 
 /**
+ * Status + crop when the bar is not crop-scoped (status picked first): the
+ * yearly status summary the bar itself uses, summed for the selected crops.
+ */
+const resolveStatusValue = async (host: IndicatorWidgetHost): Promise<number | null> => {
+  const fromBar = finiteOrNull(host._vhStatusAreaHa);
+  if (fromBar !== null) return fromBar;
+  const status = VH_TO_NDVI_STATUS[host.state.selectedVegetationStatus];
+  if (!host._vhIsYearSummary || !status) return null;
+  const { selectedYil, selectedViloyat, selectedTuman, selectedYerToifas, selectedYerToifalari } = host.state;
+  const scope = await resolveTableScope({
+    yil: selectedYil,
+    viloyat: selectedViloyat,
+    tuman: selectedTuman,
+    turi: selectedYerToifas,
+    turlar: selectedYerToifalari,
+  });
+  if (!scope) return null;
+  const summary = await queryStatusCountsSummary({
+    year: Number(scope.year),
+    region: scope.region ?? undefined,
+    district: scope.district ?? undefined,
+    cropIds: scope.cropIds,
+  });
+  if (!summary) return null;
+  return summary.rows.find((row) => row.ndvi_status === status)?.areaHa ?? 0;
+};
+
+/**
  * Total area from a shared source instead of a layer query: the selected
  * polygon row, the status bar total for an active VH, or the table facts.
  * Returns null when no shared source applies (caller runs its own query).
@@ -72,7 +102,7 @@ export const resolveSharedIndicatorValue = async (host: IndicatorWidgetHost): Pr
   const hasVh = !!String(host.state.selectedVegetationStatus || "").trim();
   const hasUniqueid = !!String(host.state.selectedUniqueid || "").trim();
   try {
-    if (hasVh) return hasUniqueid ? null : finiteOrNull(host._vhStatusAreaHa);
+    if (hasVh) return hasUniqueid ? null : await resolveStatusValue(host);
     return hasUniqueid ? await resolvePolygonValue(host) : await resolveTableValue(host);
   } catch (error: unknown) {
     agriVhIndicatorLog("shared-value-failed", { error: errorMessage(error) });

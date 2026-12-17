@@ -525,8 +525,8 @@ export const handleGraffSearchRowClick = (host: LocalizationHost, record: GraffS
 
   host._farmerSearchApplying = true;
   host.setState(updates as GeoWidgetState, () => {
-    host.emitGraffTableSearchChanged(inn || name);
     if (inn) {
+      // The broadcast after the farmer's rows carries the farmer to the table.
       void host.applyFarmerSearchSelection(inn);
     } else {
       host._farmerMapUniqueIds = null;
@@ -536,6 +536,8 @@ export const handleGraffSearchRowClick = (host: LocalizationHost, record: GraffS
         host._farmerSearchApplying = false;
         if (!host._isMounted) return;
         host.broadcastFilterState();
+        // After the broadcast, so the table searches in the new viloyat / tuman.
+        host.emitGraffTableSearchChanged(name);
         void host.applyMapFiltersOptimized({
           mode: "selection",
           reason: "ndvi",

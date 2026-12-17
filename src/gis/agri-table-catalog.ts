@@ -36,10 +36,12 @@ interface AgriTableCatalog {
   years: string[];
   /** null = too many rows to keep; callers query the totals themselves. */
   republic: AgriRepublicRow[] | null;
+  /** Raw (untrimmed) turi spellings per year; null = result may be cut. */
+  turiByYear: Record<string, string[]> | null;
 }
 
 /** Bumped when the saved shape changes; older saved catalogs are never read. */
-const CATALOG_CACHE_NS = "table-catalog-v2";
+const CATALOG_CACHE_NS = "table-catalog-v3";
 /** The service caps a query at 2000 rows; that many means the result may be cut. */
 const REPUBLIC_MAX_ROWS = 2000;
 
@@ -64,7 +66,9 @@ function isSavedCatalog(saved: AgriTableCatalog | null): saved is AgriTableCatal
   return (
     Array.isArray(saved?.crops) &&
     Array.isArray(saved?.years) &&
-    (saved?.republic === null || Array.isArray(saved?.republic))
+    (saved?.republic === null || Array.isArray(saved?.republic)) &&
+    (saved?.turiByYear === null ||
+      (typeof saved?.turiByYear === "object" && !Array.isArray(saved?.turiByYear)))
   );
 }
 
@@ -91,10 +95,16 @@ async function fetchAgriTableCatalog(where: string): Promise<AgriTableCatalog> {
   const crops = new Map<string, AgriTuriCropMappingRow>();
   const years = new Set<string>();
   const republic = new Map<string, AgriRepublicRow>();
+  const turiSets = new Map<string, Set<string>>();
   for (const feature of features) {
     const attrs = featureAttributeBag(feature);
     const year = String(attrs.yil ?? "").trim();
     const turi = String(attrs.turi ?? "").trim();
+    if (year && attrs.turi != null) {
+      const set = turiSets.get(year) ?? new Set<string>();
+      set.add(String(attrs.turi));
+      turiSets.set(year, set);
+    }
     const cropId = String(attrs.crop_id ?? "").trim();
     if (year) years.add(year);
     if (turi && cropId) crops.set(`${turi}|${cropId}`, { turi, cropId });
@@ -113,10 +123,16 @@ async function fetchAgriTableCatalog(where: string): Promise<AgriTableCatalog> {
       count: num(prev?.count) + num(attrs.n),
     });
   }
+  const isCut = features.length >= REPUBLIC_MAX_ROWS;
   return {
     crops: Array.from(crops.values()),
     years: Array.from(years).sort(),
-    republic: features.length >= REPUBLIC_MAX_ROWS ? null : Array.from(republic.values()),
+    republic: isCut ? null : Array.from(republic.values()),
+    turiByYear: isCut
+      ? null
+      : Object.fromEntries(
+          Array.from(turiSets, ([year, set]) => [year, Array.from(set)]),
+        ),
   };
 }
 
@@ -152,6 +168,19 @@ export async function queryAgriTuriCropMappings(): Promise<AgriTuriCropMappingRo
 /** Distinct `yil` values of Agri_table_data, ascending. */
 export async function queryAgriTableYears(): Promise<string[]> {
   return (await getAgriTableCatalog()).years;
+}
+
+/**
+ * Raw turi spellings of one year (all regions) from the catalog; null when the
+ * catalog failed, was cut, or has none for the year.
+ */
+export async function queryAgriTuriValues(year: string): Promise<string[] | null> {
+  try {
+    const values = (await getAgriTableCatalog()).turiByYear?.[String(year).trim()];
+    return values?.length ? values : null;
+  } catch {
+    return null;
+  }
 }
 
 /** National totals per year / viloyat / crop; null when too large to keep. */

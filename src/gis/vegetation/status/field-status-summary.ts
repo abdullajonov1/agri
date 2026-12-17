@@ -16,7 +16,6 @@ const LOG_CACHE_NAMESPACE = "veg-field-status-ids";
 const LOG_WHERE_MAX = 160;
 const MIN_YEAR = 1900;
 const MAX_YEAR = 2100;
-const PAGE_SIZE = 2000;
 const MAX_PAGES = 100;
 
 export interface FieldStatusUniqueIdsParams {
@@ -78,7 +77,7 @@ async function fetchFieldStatusIds(where: string): Promise<string[]> {
         where: `(${where}) AND objectid > ${lastObjectId}`,
         outFields: "uniqueid,objectid",
         orderByFields: "objectid ASC",
-        resultRecordCount: PAGE_SIZE,
+        resultType: "standard",
         returnGeometry: false,
       },
       responseType: "json",
@@ -89,13 +88,17 @@ async function fetchFieldStatusIds(where: string): Promise<string[]> {
     }
     const features: Array<{ attributes?: AgriAttributes }> = res?.data?.features ?? [];
     pages += 1;
+    const previousObjectId = lastObjectId;
     for (const f of features) {
       const raw = String(f.attributes?.uniqueid ?? "").trim();
       if (raw && !seen.has(idKey(raw))) seen.set(idKey(raw), raw);
       const oid = Number(f.attributes?.objectid);
       if (Number.isFinite(oid) && oid > lastObjectId) lastObjectId = oid;
     }
-    isLastPage = features.length < PAGE_SIZE;
+    isLastPage =
+      res?.data?.exceededTransferLimit !== true ||
+      features.length === 0 ||
+      lastObjectId === previousObjectId;
   }
   if (!isLastPage) agroV5Log("field-status:truncated", { pages }, LOG_TOPIC);
   agroV5Log("field-status:ok", { count: seen.size, pages }, LOG_TOPIC);
@@ -135,7 +138,7 @@ export interface FieldStatusRow {
 }
 
 const BY_IDS_CACHE_NAMESPACE = "veg-field-status-by-ids";
-const BY_IDS_CHUNK_SIZE = 1000;
+const BY_IDS_CHUNK_SIZE = 5000;
 
 export const fieldStatusByIdsCache = trackResultCache(new Map<string, Promise<FieldStatusRow[]>>());
 
@@ -154,6 +157,7 @@ async function fetchStatusChunk(
       where: accessWhere ? `(${accessWhere}) AND (${main})` : main,
       outFields: "uniqueid,status_code",
       returnGeometry: false,
+      resultType: "standard",
     },
     responseType: "json",
     timeout: AGRI_ESRI_REQUEST_TIMEOUT_MS,
@@ -162,10 +166,17 @@ async function fetchStatusChunk(
     throw new Error(String(res.data.error.message || "query error"));
   }
   const features: Array<{ attributes?: AgriAttributes }> = res?.data?.features ?? [];
-  return features.map((f) => ({
+  const rows = features.map((f) => ({
     uniqueid: String(f.attributes?.uniqueid ?? "").trim(),
     statusCode: Number(f.attributes?.status_code),
   }));
+  if (res?.data?.exceededTransferLimit !== true || ids.length < 2) return rows;
+  const half = Math.ceil(ids.length / 2);
+  const parts = await Promise.all([
+    fetchStatusChunk(year, ids.slice(0, half), accessWhere),
+    fetchStatusChunk(year, ids.slice(half), accessWhere),
+  ]);
+  return parts.flat();
 }
 
 async function fetchStatusByIds(
@@ -184,7 +195,7 @@ async function fetchStatusByIds(
 }
 
 /**
- * Yearly status of the given fields (one POST per 1000 ids), cached by
+ * Yearly status of the given fields (one POST per 5000 ids), cached by
  * `cacheKey` (the farmer key). Null when the query cannot be answered
  * (bad year, unmappable access, service error) so callers can fall back.
  */

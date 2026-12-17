@@ -5,6 +5,7 @@ import type { LocalizationHost } from "../host";
 import type { AgriMapLayer } from "../../../../localization/agri-map-layer";
 import { featureAttributes, isPresentValue } from "../../../../localization/agri-map-layer";
 import { firstCollectionArray } from "../../../../../gis/agri-layer-types";
+import { queryAgriTuriValues } from "../../../../../gis/agri-table-data-source";
 import { trackResultCache } from "../../../../../shared/agri-cache-switch";
 import { errorMessage } from "../../../../../shared/agri-plain-object";
 
@@ -130,6 +131,26 @@ const fetchDistinctCropValues = async (
   }
 
   return Array.from(new Set(distinctValues));
+};
+
+/**
+ * Raw turi spellings of the selected year from the first-load catalog, so the
+ * sublayer is not queried. null = ask the sublayer instead.
+ */
+const catalogTuriValues = async (
+  host: LocalizationHost,
+  field: string,
+): Promise<string[] | null> => {
+  if (field.toLowerCase() !== "turi") return null;
+  const year = String(host.state.yil ?? "").match(/\d{4}/)?.[0];
+  if (!year) return null;
+  try {
+    const values = await queryAgriTuriValues(year);
+    return values?.length ? values : null;
+  } catch (err) {
+    debugCatch("cropRenderer:catalog-turi-failed", err);
+    return null;
+  }
 };
 
 const hasSameUniqueValues = (
@@ -276,11 +297,9 @@ export const applyCropRenderer = async (host: LocalizationHost, requestId: numbe
       // Full list once per layer: the layer's definitionExpression already
       // limits which features are drawn, extra colour classes are harmless.
       const where = "1=1";
-      const distinctValues = await host.queryDistinctCropValues(
-        layer,
-        field,
-        where,
-      );
+      const distinctValues =
+        (await catalogTuriValues(host, field)) ??
+        (await host.queryDistinctCropValues(layer, field, where));
       if (!isCurrent()) return;
 
       const uniqueValueInfos = host.buildCropUniqueValueInfosFromValues(

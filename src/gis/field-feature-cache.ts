@@ -110,6 +110,18 @@ export const getFieldFeatureByUniqueid = (
   return promise;
 };
 
+/** Keep a fully loaded field (a map click result), so a later lookup by id sends nothing. */
+export const rememberFieldFeature = (
+  layer: __esri.FeatureLayer,
+  feature: __esri.Graphic,
+): void => {
+  const id = normalizeUniqueidKey(String(feature.attributes?.[AGRI_TABLE_JOIN_FIELD] ?? ""));
+  if (!id || !feature.geometry) return;
+  const key = `${buildLayerKey(String(layer.url || ""), layer.layerId)}|${id}`;
+  cache.set(key, { promise: Promise.resolve(feature), createdAt: Date.now() });
+  trimCache();
+};
+
 /** True when the feature already has geometry and every requested attribute. */
 export const hasFullFieldFeature = (
   feature: __esri.Graphic | null | undefined,

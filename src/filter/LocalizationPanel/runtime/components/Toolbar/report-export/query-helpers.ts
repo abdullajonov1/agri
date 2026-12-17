@@ -7,7 +7,12 @@ import {
   joinAndClauses,
 } from "../../../../../../controller/agri-where-builder";
 import { buildTumanEqualsSql, eqAposSmart } from "../../../../../../data/agri-sql";
-import type { AgriRegionDistrictMappingRow } from "../../../../../../gis/agri-table-data-source";
+import { getKnownGeoRows } from "../../../../../../data/agri-geo-directory";
+import { ensureDistrictRows } from "../../../../../../data/agri-table-facts";
+import {
+  queryAgriRegionDistrictMappings,
+  type AgriRegionDistrictMappingRow,
+} from "../../../../../../gis/agri-table-data-source";
 import { agroV5Log } from "../../../../../../gis/agri-debug-log";
 import { combineAccessWhereIfFieldsExist } from "../../../../../../shared/agri-access-config";
 import { sameReportPlace } from "./place-key";
@@ -45,6 +50,38 @@ export async function runQuery(
     rows: features.length,
   });
   return features;
+}
+
+/** Group-by queries are cut at this many rows by the server. */
+export const GROUP_QUERY_ROW_LIMIT = 2000;
+
+async function directoryRows(scope: ReportScope): Promise<AgriRegionDistrictMappingRow[]> {
+  const rows = await getKnownGeoRows();
+  if (!scope.viloyat) return rows;
+  const region = rows.find((r) => sameReportPlace(r.viloyat, scope.viloyat))?.region;
+  if (typeof region !== "number" || !Number.isFinite(region)) return [];
+  await ensureDistrictRows(scope.yil, region);
+  return getKnownGeoRows();
+}
+
+/**
+ * Place names and codes for one report scope from the shared geo directory
+ * (viloyat rows have tuman "" and district NaN). When the directory cannot
+ * answer, the country-wide region/district query is used instead.
+ */
+export async function loadReportMappings(
+  scope: ReportScope,
+): Promise<AgriRegionDistrictMappingRow[]> {
+  try {
+    const rows = await directoryRows(scope);
+    const hasPlaces = scope.viloyat ? rows.some((r) => Boolean(r.tuman)) : rows.length > 0;
+    if (hasPlaces) return rows;
+  } catch (err) {
+    reportLog("geo directory failed", {
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+  return queryAgriRegionDistrictMappings();
 }
 
 export const layerFieldNames = (layer: LayerLike): string[] =>

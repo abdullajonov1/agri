@@ -18,6 +18,8 @@ export interface IndicatorWidgetHost {
   _vhJoinExpanded: string[];
   /** Hectares of the selected VH status from the status bar totals; null when unavailable. */
   _vhStatusAreaHa: number | null;
+  /** The selected status is the yearly one (no farmer, no locked calendar day). */
+  _vhIsYearSummary: boolean;
   fetchApiData: () => Promise<void>;
   _unbindMasterFilter: () => void;
   handleMasterFilterChanged: (event: Event) => void;

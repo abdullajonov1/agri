@@ -1,5 +1,4 @@
 import {
-  queryAgriRegionDistrictMappings,
   queryAgriTuriCropMappings,
   getAgriTableDataLayer,
   type AgriRegionDistrictMappingRow,
@@ -21,7 +20,9 @@ import {
   geoFields,
   groupByList,
   layerField,
+  GROUP_QUERY_ROW_LIMIT,
   layerFieldNames,
+  loadReportMappings,
   placeResolver,
   readNum,
   readStr,
@@ -30,6 +31,7 @@ import {
   scopeLevel,
   scopeWhere,
   type FieldRef,
+  type GeoFields,
   type LayerLike,
 } from "./query-helpers";
 import type {
@@ -45,7 +47,7 @@ export { queryFarmerRows } from "./query-farmer";
 
 /** Distinct geo rows for the current scope (republic viloyats or one viloyat's tumans). */
 export async function resolveReportGeos(scope: ReportScope): Promise<ReportGeoRow[]> {
-  const mappings = await queryAgriRegionDistrictMappings();
+  const mappings = await loadReportMappings(scope);
   const byKey = new Map<string, ReportGeoRow>();
   for (const row of mappings) {
     if (scope.viloyat && !sameReportPlace(row.viloyat, scope.viloyat)) continue;
@@ -57,23 +59,35 @@ export async function resolveReportGeos(scope: ReportScope): Promise<ReportGeoRo
   return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name, "uz"));
 }
 
-async function queryCropAreas(
-  scope: ReportScope,
-  cropKeys: string[],
-): Promise<CropAreaRow[]> {
+type CropContext = {
+  L: LayerLike;
+  level: "viloyat" | "tuman";
+  geo: GeoFields;
+  turi: FieldRef;
+  area: FieldRef;
+  landFields: FieldRef[];
+  mappings: AgriRegionDistrictMappingRow[];
+};
+
+export type MonitoringAreas = {
+  paxta: CropAreaRow[];
+  galla: CropAreaRow[];
+  ozuqa: CropAreaRow[];
+};
+
+const MONITORING_CROPS = ["paxta", "bugdoy", "ozuqa"] as const;
+const EMPTY_MONITORING: MonitoringAreas = { paxta: [], galla: [], ozuqa: [] };
+
+async function cropContext(scope: ReportScope): Promise<CropContext | null> {
   const [{ layer }, mappings] = await Promise.all([
     getAgriTableDataLayer(),
-    queryAgriRegionDistrictMappings(),
+    loadReportMappings(scope),
   ]);
   const L = layer as unknown as LayerLike;
   const turi = layerField(L, "turi");
   const area = layerField(L, "maydon");
-  if (!turi || !area) return [];
-  const cropClause = buildTurlarSqlClause(turi.name, cropKeys);
-  if (!cropClause) return [];
-
+  if (!turi || !area) return null;
   const level = scopeLevel(scope);
-  const geo = geoFields(L, level);
   // Agri_table_data uses land_type; map / water layers use type_id / yer_turi.
   const landFields = [
     layerField(L, "land_type"),
@@ -81,20 +95,41 @@ async function queryCropAreas(
     layerField(L, "yer_turi"),
     layerField(L, "type"),
   ].filter((f): f is FieldRef => Boolean(f));
+  return { L, level, geo: geoFields(L, level), turi, area, landFields, mappings };
+}
 
-  const q = L.createQuery();
-  q.where = scopeWhere(L, scope, mappings, [cropClause]);
-  q.groupByFieldsForStatistics = groupByList(geo, ...landFields);
+async function runCropQuery(
+  ctx: CropContext,
+  scope: ReportScope,
+  cropKeys: readonly string[],
+  withTuri: boolean,
+): Promise<__esri.Graphic[]> {
+  const cropClause = buildTurlarSqlClause(ctx.turi.name, [...cropKeys]);
+  if (!cropClause) return [];
+  const q = ctx.L.createQuery();
+  q.where = scopeWhere(ctx.L, scope, ctx.mappings, [cropClause]);
+  q.groupByFieldsForStatistics = groupByList(
+    ctx.geo,
+    ...ctx.landFields,
+    withTuri ? ctx.turi : null,
+  );
   q.outStatistics = asStatisticDefinitions([
-    { statisticType: "sum", onStatisticField: area.name, outStatisticFieldName: "sum_m" },
+    { statisticType: "sum", onStatisticField: ctx.area.name, outStatisticFieldName: "sum_m" },
   ]);
   q.returnGeometry = false;
+  return runQuery(`crop ${cropKeys.join(",")}`, ctx.L, q);
+}
 
-  const features = await runQuery(`crop ${cropKeys.join(",")}`, L, q);
-  const placeOf = placeResolver(level, geo, mappings);
+function aggregateCropRows(
+  ctx: CropContext,
+  features: __esri.Graphic[],
+  accept: (attrs: Record<string, unknown>) => boolean,
+): CropAreaRow[] {
+  const placeOf = placeResolver(ctx.level, ctx.geo, ctx.mappings);
   const byKey = new Map<string, CropAreaRow>();
   for (const feature of features) {
     const attrs = featureAttributeBag(feature) as Record<string, unknown>;
+    if (!accept(attrs)) continue;
     const key = reportPlaceKey(placeOf(attrs));
     const value = readNum(attrs, "sum_m");
     if (!key || !(value > 0)) continue;
@@ -104,7 +139,7 @@ async function queryCropAreas(
       byKey.set(key, row);
     }
     row.area += value;
-    const isLalmi = landFields.some(
+    const isLalmi = ctx.landFields.some(
       (f) => normalizeLandTypeValue(readStr(attrs, f.name)) === "lalmi",
     );
     if (isLalmi) row.lalmi += value;
@@ -113,17 +148,40 @@ async function queryCropAreas(
   return Array.from(byKey.values());
 }
 
-export async function queryPaxtaAreas(scope: ReportScope): Promise<CropAreaRow[]> {
-  return queryCropAreas(scope, ["paxta"]);
+/** One crop's rows from the merged result, matched by the canonical crop of turi. */
+function cropRows(ctx: CropContext, features: __esri.Graphic[], crop: string): CropAreaRow[] {
+  return aggregateCropRows(
+    ctx,
+    features,
+    (attrs) => getTuriCropLookupKey(readStr(attrs, ctx.turi.name)) === crop,
+  );
 }
 
-export async function queryGallaAreas(scope: ReportScope): Promise<CropAreaRow[]> {
-  return queryCropAreas(scope, ["bugdoy"]);
-}
-
-/** Ozuqa monitoring area — fills the g'alla "ehtimoliy g'alla" column. */
-export async function queryOzuqaAreas(scope: ReportScope): Promise<CropAreaRow[]> {
-  return queryCropAreas(scope, ["ozuqa"]);
+/**
+ * Monitoring areas of paxta, g'alla (bugdoy) and ozuqa in ONE query (turi in the
+ * group-by). A result cut at the server's group limit is replaced by one query
+ * per crop.
+ */
+export async function queryMonitoringAreas(scope: ReportScope): Promise<MonitoringAreas> {
+  const ctx = await cropContext(scope);
+  if (!ctx) return EMPTY_MONITORING;
+  const merged = await runCropQuery(ctx, scope, MONITORING_CROPS, true);
+  if (merged.length < GROUP_QUERY_ROW_LIMIT) {
+    return {
+      paxta: cropRows(ctx, merged, "paxta"),
+      galla: cropRows(ctx, merged, "bugdoy"),
+      ozuqa: cropRows(ctx, merged, "ozuqa"),
+    };
+  }
+  reportLog("crop merged query hit the row limit, one query per crop", {
+    rows: merged.length,
+  });
+  const [paxta, galla, ozuqa] = await Promise.all(
+    MONITORING_CROPS.map(async (crop) =>
+      aggregateCropRows(ctx, await runCropQuery(ctx, scope, [crop], false), () => true),
+    ),
+  );
+  return { paxta, galla, ozuqa };
 }
 
 function isVegetativTuri(raw: string): boolean {
@@ -189,8 +247,10 @@ export function reserveColumnKey(turi: string): string {
   return RESERVE_COLUMN_KEYS.has(mapped) ? mapped : "boshqa";
 }
 
-/** Merge crop_id → column from Agri_table and from the reserve layer itself. */
-async function cropIdToReserveColumn(L: LayerLike): Promise<Map<string, string>> {
+/** Merge crop_id → column from Agri_table and from the reserve rows themselves. */
+async function cropIdToReserveColumn(
+  pairs: Array<{ turi: string; cropId: string }>,
+): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   const add = (cropId: string, turi: string) => {
     const id = String(cropId || "").trim();
@@ -202,34 +262,13 @@ async function cropIdToReserveColumn(L: LayerLike): Promise<Map<string, string>>
     for (const row of await queryAgriTuriCropMappings()) {
       add(row.cropId, row.turi);
     }
-  } catch {
-    /* Agri_table map is optional — reserve-layer pairs still help */
+  } catch (err) {
+    // Agri_table map is optional — the reserve rows' own pairs still help.
+    reportLog("turi/crop_id mapping failed", {
+      message: err instanceof Error ? err.message : String(err),
+    });
   }
-  const turi = layerField(L, "turi");
-  const cropId = layerField(L, "crop_id");
-  if (turi && cropId) {
-    try {
-      const q = L.createQuery();
-      q.where = "1=1";
-      q.groupByFieldsForStatistics = [turi.name, cropId.name];
-      q.outStatistics = asStatisticDefinitions([
-        {
-          statisticType: "count",
-          onStatisticField: L.objectIdField || "objectid",
-          outStatisticFieldName: "cnt",
-        },
-      ]);
-      q.returnGeometry = false;
-      const features = (await L.queryFeatures(q))?.features || [];
-      for (const f of features) {
-        const attrs = featureAttributeBag(f) as Record<string, unknown>;
-        add(readStr(attrs, cropId.name), readStr(attrs, turi.name));
-      }
-      reportLog("reserve turi × crop_id pairs", { rows: features.length });
-    } catch {
-      /* ignore — keep whatever Agri_table provided */
-    }
-  }
+  for (const pair of pairs) add(pair.cropId, pair.turi);
   return map;
 }
 
@@ -304,10 +343,9 @@ async function queryCountArea(
 export async function queryReserveAreas(scope: ReportScope): Promise<ReserveAreaRow[]> {
   const [{ layer }, mappings] = await Promise.all([
     getAgriReserveLandLayer(),
-    queryAgriRegionDistrictMappings(),
+    loadReportMappings(scope),
   ]);
   const L = layer as unknown as LayerLike;
-  const idMap = await cropIdToReserveColumn(L);
   const turi = layerField(L, "turi");
   const cropId = layerField(L, "crop_id");
   // Group by turi + crop_id so either field can resolve the Excel column.
@@ -333,6 +371,15 @@ export async function queryReserveAreas(scope: ReportScope): Promise<ReserveArea
   q.returnGeometry = false;
 
   const features = await runQuery("reserve", L, q);
+  const idMap = await cropIdToReserveColumn(
+    features.map((f) => {
+      const attrs = featureAttributeBag(f) as Record<string, unknown>;
+      return {
+        turi: turi ? readStr(attrs, turi.name) : "",
+        cropId: cropId ? readStr(attrs, cropId.name) : "",
+      };
+    }),
+  );
   const placeOf = placeResolver(level, geo, mappings);
   const byKey = new Map<string, ReserveAreaRow>();
   const unresolved: Array<{ turi: string; crop_id: string; maydon: number }> = [];
@@ -376,7 +423,7 @@ export async function queryReserveAreas(scope: ReportScope): Promise<ReserveArea
 export async function queryUnusedAreas(scope: ReportScope): Promise<UnusedAreaRow[]> {
   const [{ layer }, mappings] = await Promise.all([
     getAgriUnusedLandLayer(),
-    queryAgriRegionDistrictMappings(),
+    loadReportMappings(scope),
   ]);
   const rows = await queryCountArea(
     "unused",
@@ -394,54 +441,97 @@ export async function queryUnusedAreas(scope: ReportScope): Promise<UnusedAreaRo
   return Array.from(byKey.values());
 }
 
-/**
- * Crop Agro plan (REJA): SUM(areaha) from agri_crop by geo + plant_name filter.
- * Republic → group by region; viloyat selected → group by district.
- */
-export async function queryPlanAreas(
-  scope: ReportScope,
-  cropKeys: string[],
-): Promise<PlanAreaRow[]> {
-  const [{ layer }, mappings] = await Promise.all([
-    getAgriCropPlanLayer(),
-    queryAgriRegionDistrictMappings(),
-  ]);
-  const L = layer as unknown as LayerLike;
-  const area = layerField(L, "areaha", "maydon");
-  const plant = layerField(L, "plant_name", "turi");
-  if (!area || !plant) {
-    reportLog("agri_crop plan skipped: areaha/plant_name missing", { fields: layerFieldNames(L) });
-    return [];
-  }
-  const cropClause = buildTurlarSqlClause(plant.name, cropKeys);
+export type PlanAreas = { paxta: PlanAreaRow[]; galla: PlanAreaRow[] };
+
+const PLAN_CROPS = ["paxta", "bugdoy"] as const;
+
+type PlanContext = {
+  L: LayerLike;
+  scope: ReportScope;
+  level: "viloyat" | "tuman";
+  geo: GeoFields;
+  area: FieldRef;
+  plant: FieldRef;
+  mappings: AgriRegionDistrictMappingRow[];
+};
+
+async function runPlanQuery(
+  ctx: PlanContext,
+  cropKeys: readonly string[],
+  withPlant: boolean,
+): Promise<__esri.Graphic[]> {
+  const cropClause = buildTurlarSqlClause(ctx.plant.name, [...cropKeys]);
   if (!cropClause) return [];
-
-  const level = scopeLevel(scope);
-  const geo = cropPlanGeoFields(L, level);
-  if (!geo.name && !geo.code) {
-    reportLog("agri_crop plan skipped: geo fields missing", { fields: layerFieldNames(L) });
-    return [];
-  }
-
-  const q = L.createQuery();
-  q.where = cropPlanScopeWhere(L, scope, mappings, [cropClause]);
-  q.groupByFieldsForStatistics = groupByList(geo);
+  const q = ctx.L.createQuery();
+  q.where = cropPlanScopeWhere(ctx.L, ctx.scope, ctx.mappings, [cropClause]);
+  q.groupByFieldsForStatistics = groupByList(ctx.geo, withPlant ? ctx.plant : null);
   q.outStatistics = asStatisticDefinitions([
-    { statisticType: "sum", onStatisticField: area.name, outStatisticFieldName: "sum_m" },
+    { statisticType: "sum", onStatisticField: ctx.area.name, outStatisticFieldName: "sum_m" },
   ]);
   q.returnGeometry = false;
+  return runQuery(`plan ${cropKeys.join(",")}`, ctx.L, q);
+}
 
-  const features = await runQuery(`plan ${cropKeys.join(",")}`, L, q);
-  const placeOf = placeResolver(level, geo, mappings);
+function aggregatePlanRows(
+  ctx: PlanContext,
+  features: __esri.Graphic[],
+  accept: (attrs: Record<string, unknown>) => boolean,
+): PlanAreaRow[] {
+  const placeOf = placeResolver(ctx.level, ctx.geo, ctx.mappings);
   const byKey = new Map<string, number>();
   for (const feature of features) {
     const attrs = featureAttributeBag(feature) as Record<string, unknown>;
+    if (!accept(attrs)) continue;
     const key = reportPlaceKey(placeOf(attrs));
     const value = readNum(attrs, "sum_m");
     if (!key || !(value > 0)) continue;
     byKey.set(key, (byKey.get(key) || 0) + value);
   }
   return Array.from(byKey.entries()).map(([key, areaSum]) => ({ key, area: areaSum }));
+}
+
+/**
+ * Crop Agro plan (REJA): SUM(areaha) from agri_crop by geo, for paxta and
+ * g'alla in ONE query (plant_name in the group-by). A result cut at the
+ * server's group limit is replaced by one query per crop.
+ * Republic → group by region; viloyat selected → group by district.
+ */
+export async function queryPlanAreas(scope: ReportScope): Promise<PlanAreas> {
+  const [{ layer }, mappings] = await Promise.all([
+    getAgriCropPlanLayer(),
+    loadReportMappings(scope),
+  ]);
+  const L = layer as unknown as LayerLike;
+  const area = layerField(L, "areaha", "maydon");
+  const plant = layerField(L, "plant_name", "turi");
+  if (!area || !plant) {
+    reportLog("agri_crop plan skipped: areaha/plant_name missing", { fields: layerFieldNames(L) });
+    return { paxta: [], galla: [] };
+  }
+  const level = scopeLevel(scope);
+  const geo = cropPlanGeoFields(L, level);
+  if (!geo.name && !geo.code) {
+    reportLog("agri_crop plan skipped: geo fields missing", { fields: layerFieldNames(L) });
+    return { paxta: [], galla: [] };
+  }
+  const ctx: PlanContext = { L, scope, level, geo, area, plant, mappings };
+  const merged = await runPlanQuery(ctx, PLAN_CROPS, true);
+  if (merged.length < GROUP_QUERY_ROW_LIMIT) {
+    const forCrop = (crop: string) =>
+      aggregatePlanRows(
+        ctx,
+        merged,
+        (attrs) => getTuriCropLookupKey(readStr(attrs, plant.name)) === crop,
+      );
+    return { paxta: forCrop("paxta"), galla: forCrop("bugdoy") };
+  }
+  reportLog("plan merged query hit the row limit, one query per crop", { rows: merged.length });
+  const [paxta, galla] = await Promise.all(
+    PLAN_CROPS.map(async (crop) =>
+      aggregatePlanRows(ctx, await runPlanQuery(ctx, [crop], false), () => true),
+    ),
+  );
+  return { paxta, galla };
 }
 
 /** Attach plan hectares onto monitoring crop rows (matched by place key). */

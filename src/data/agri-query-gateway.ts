@@ -21,6 +21,8 @@ export interface DedupedLayerQuerySpec {
   num?: number;
   resultRecordCount?: number;
   resultOffset?: number;
+  /** "standard" lifts the row limit (up to 32,000); plain row queries only. */
+  resultType?: "standard" | "tile";
 }
 
 const inFlight = new Map<string, Promise<unknown>>();
@@ -37,6 +39,7 @@ type AgriQueryWithPaging = __esri.Query & {
   returnCountOnly?: boolean;
   resultRecordCount?: number;
   resultOffset?: number;
+  resultType?: string;
 };
 
 interface StatisticDefinitionLike {
@@ -76,6 +79,7 @@ function stableKey(url: string, spec: DedupedLayerQuerySpec): string {
     num: spec.num ?? null,
     rrc: spec.resultRecordCount ?? null,
     ro: spec.resultOffset ?? null,
+    rt: spec.resultType ?? null,
   };
   return `${url}|${JSON.stringify(normalized)}`;
 }
@@ -102,6 +106,7 @@ function applySpecToQuery(query: AgriQueryWithPaging, spec: DedupedLayerQuerySpe
     query.resultRecordCount = spec.resultRecordCount;
   }
   if (spec.resultOffset != null) query.resultOffset = spec.resultOffset;
+  if (spec.resultType != null) query.resultType = spec.resultType;
 }
 
 export async function dedupedQueryFeatures(

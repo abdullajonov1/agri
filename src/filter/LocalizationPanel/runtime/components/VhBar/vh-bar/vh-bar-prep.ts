@@ -3,7 +3,7 @@ import { type VHBarData, VH_TO_NDVI_STATUS } from "../../../../../localization/v
 import { buildVhBarComputeKey } from "../../../../../localization/vh-bar-aggregate";
 import { executeVhBarCompute } from "../../../../../localization/vh-bar-compute";
 import { agriLog } from "../../localization-log";
-import { onCacheOffReset, trackResultCache } from "../../../../../../shared/agri-cache-switch";
+import { onCacheOffReset } from "../../../../../../shared/agri-cache-switch";
 import { syncMasterFilterSnapshot } from "../../../../../../data/agri-filter-store";
 import { resolveRegionNumberFromMaps, resolveDistrictNumberFromMaps, buildVhUniqueIdCacheKey } from "../../../../../localization/resolve-geo-codes";
 import { queryVegetationUniqueIdsForStatus } from "../../../../../../gis/agri-vegetation-data-source";
@@ -95,7 +95,8 @@ export const computeVhBarData = async (host: LocalizationHost): Promise<VHBarDat
       // the key does not change once those codes arrive. Underlying
       // vegetation queries are cached, so recomputing an empty scope is cheap.
       if (result && result.totalCount > 0) {
-        trackResultCache(host._vhBarComputeMemo).set(key, result);
+        trackBarMemo(host);
+        host._vhBarComputeMemo.set(key, result);
         while (host._vhBarComputeMemo.size > 8) {
           const oldestKey = host._vhBarComputeMemo.keys().next().value;
           if (!oldestKey) break;
@@ -235,6 +236,20 @@ export const getGeoScopedVhBarUsedDate = (host: LocalizationHost): string => {
   if (!date) return "";
   return host._vhBarUsedDateGeo === host.makeVhBarDateGeoKey() ? date : "";
 };
+const barMemoHosts = new WeakSet<LocalizationHost>();
+
+/** Cache off: forget finished bars at each user action, except the one on screen. */
+const trackBarMemo = (host: LocalizationHost): void => {
+  if (barMemoHosts.has(host)) return;
+  barMemoHosts.add(host);
+  onCacheOffReset(() => {
+    const shown = host.makeVhBarComputeKey();
+    for (const key of Array.from(host._vhBarComputeMemo.keys())) {
+      if (key !== shown) host._vhBarComputeMemo.delete(key);
+    }
+  });
+};
+
 const idListHosts = new WeakSet<LocalizationHost>();
 
 /** Cache off: forget the id lists at each user action, except while a status filter uses them. */

@@ -240,7 +240,9 @@ export const resolveVhMapUniqueIds = async (
     if (
       !ids.length &&
       cropIdsForUniqueIds.length > 0 &&
-      chartFlags.filterVhBarByCrop
+      chartFlags.filterVhBarByCrop &&
+      // The year summary has every field's crop: empty there is the final answer.
+      !isVhYearSummaryScope(host)
     ) {
       agriLog("vhMapUniqueIds:crop-id-empty-fallback", {
         vhCategory,

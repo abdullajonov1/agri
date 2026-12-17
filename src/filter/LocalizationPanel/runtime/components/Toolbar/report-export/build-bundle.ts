@@ -1,9 +1,7 @@
 import {
   mergeEhtimoliyIntoCrops,
   mergePlanIntoCrops,
-  queryGallaAreas,
-  queryOzuqaAreas,
-  queryPaxtaAreas,
+  queryMonitoringAreas,
   queryPlanAreas,
   queryReserveAreas,
   queryUnusedAreas,
@@ -24,23 +22,22 @@ export async function buildReportDataBundle(
     viloyat: String(scope.viloyat || "").trim(),
   };
 
-  const [geos, paxtaMon, gallaMon, paxtaPlan, gallaPlan, ozuqa, reserve, unused] =
-    await Promise.all([
-      resolveReportGeos(normalized),
-      queryPaxtaAreas(normalized),
-      queryGallaAreas(normalized),
-      queryPlanAreas(normalized, ["paxta"]),
-      queryPlanAreas(normalized, ["bugdoy"]),
-      queryOzuqaAreas(normalized),
-      queryReserveAreas(normalized),
-      queryUnusedAreas(normalized),
-    ]);
+  const [geos, monitoring, plan, reserve, unused] = await Promise.all([
+    resolveReportGeos(normalized),
+    queryMonitoringAreas(normalized),
+    queryPlanAreas(normalized),
+    queryReserveAreas(normalized),
+    queryUnusedAreas(normalized),
+  ]);
 
   return {
     scope: normalized,
     geos,
-    paxta: mergePlanIntoCrops(paxtaMon, paxtaPlan),
-    galla: mergeEhtimoliyIntoCrops(mergePlanIntoCrops(gallaMon, gallaPlan), ozuqa),
+    paxta: mergePlanIntoCrops(monitoring.paxta, plan.paxta),
+    galla: mergeEhtimoliyIntoCrops(
+      mergePlanIntoCrops(monitoring.galla, plan.galla),
+      monitoring.ozuqa,
+    ),
     reserve,
     unused,
   };

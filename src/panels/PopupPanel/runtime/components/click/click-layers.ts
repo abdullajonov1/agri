@@ -2,6 +2,7 @@
  * Click-target layer resolution: which live layers are clickable agricultural
  * field layers, and which feature a view click resolves to.
  */
+import { rememberFieldFeature } from "../../../../../gis/field-feature-cache";
 import type { PopupWidgetHost } from "../../popup-host";
 import type { JimuMapView } from "jimu-arcgis";
 import type { AgriLayerLike, PopupLayerLike } from "../../popup-types";
@@ -300,6 +301,7 @@ export const resolveClickFeatureAt = async (host: PopupWidgetHost, ev: __esri.Vi
         }
         if (res.features?.[0]) {
           g = res.features[0];
+          rememberFieldFeature(queryTarget, g);
           // Keep the LIVE layer as the hit layer — downstream layer-key /
           // dsId / alias resolution must map back to the map's own layer.
           queryHitLayer = layer;
