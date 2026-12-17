@@ -315,10 +315,81 @@ describe("fetchData", () => {
     expect(present._pendingScrollUniqueid).toBeNull();
     const absent = wired(connectedTable({ featureLayer: asLayer(layer) }), {
       _pendingScrollUniqueid: "zz",
+      resolveTablePageForUniqueid: jest.fn((): Promise<number | null> => Promise.resolve(1)),
       recordMatchesUniqueid: (): boolean => false,
     });
     await dh.fetchData(absent);
     expect(asMock(absent.ensureSelectedRowVisible)).toHaveBeenCalledWith("zz");
+  });
+  test("field selection on page 38 loads one count and one page at that page", async () => {
+    const q: Record<string, unknown> = {};
+    const layer = makeLayer({
+      createQuery: jest.fn(() => q),
+      queryFeatureCount: jest.fn(() => Promise.resolve(500)),
+      queryFeatures: jest.fn(() => Promise.resolve({ features: [{ attributes: { OID: 9, uniqueid: "u9" } }] })),
+    });
+    const resolvePage = jest.fn((): Promise<number | null> => Promise.resolve(38));
+    const host = wired(connectedTable({ featureLayer: asLayer(layer) }), {
+      _pendingScrollUniqueid: "u9",
+      resolveTablePageForUniqueid: resolvePage,
+      recordMatchesUniqueid: (r: { uniqueid?: string }, id: string): boolean => r.uniqueid === id,
+    });
+    await dh.fetchData(host);
+    expect(resolvePage).toHaveBeenCalledWith("u9");
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(q.start).toBe(370);
+    expect(host.state.currentPage).toBe(38);
+    expect(asMock(host.ensureSelectedRowVisible)).not.toHaveBeenCalled();
+    expect(host._pendingScrollUniqueid).toBeNull();
+  });
+  test("unresolvable pending id loads page 1 and clears the pending id", async () => {
+    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(500)) });
+    const host = wired(connectedTable({ featureLayer: asLayer(layer) }), {
+      _pendingScrollUniqueid: "zz",
+      resolveTablePageForUniqueid: jest.fn((): Promise<number | null> => Promise.resolve(null)),
+    });
+    await dh.fetchData(host);
+    expect(host.state.currentPage).toBe(1);
+    expect(host._pendingScrollUniqueid).toBeNull();
+    expect(asMock(host.ensureSelectedRowVisible)).not.toHaveBeenCalled();
+  });
+  test("a run that went stale during the page lookup is ignored", async () => {
+    const layer = makeLayer();
+    const host = wired(connectedTable({ featureLayer: asLayer(layer) }), {
+      _pendingScrollUniqueid: "u1",
+      resolveTablePageForUniqueid: jest.fn((): Promise<number | null> => {
+        host._tableDataRequestId += 1;
+        return Promise.resolve(5);
+      }),
+    });
+    await dh.fetchData(host);
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
+    expect(layer.queryFeatureCount).not.toHaveBeenCalled();
+  });
+  test("paging with the same where does not repeat the count", async () => {
+    const layer = makeLayer({ queryFeatureCount: jest.fn(() => Promise.resolve(95)) });
+    const host = wired(connectedTable({ featureLayer: asLayer(layer), currentPage: 2 }), { _pendingScrollUniqueid: null });
+    await dh.fetchData(host, { preservePage: true });
+    host.setState({ currentPage: 3 });
+    await dh.fetchData(host, { preservePage: true });
+    expect(layer.queryFeatureCount).toHaveBeenCalledTimes(1);
+    expect(layer.queryFeatures).toHaveBeenCalledTimes(2);
+    expect(host.state.totalRecordCount).toBe(95);
+  });
+  test("count failure clears the cache so the next run counts again", async () => {
+    const count = jest.fn()
+      .mockImplementationOnce(() => Promise.resolve(40))
+      .mockImplementationOnce(() => Promise.reject(new Error("c")))
+      .mockImplementation(() => Promise.resolve(40));
+    const layer = makeLayer({ queryFeatureCount: count });
+    const host = wired(connectedTable({ featureLayer: asLayer(layer) }), { _pendingScrollUniqueid: null });
+    asMock(host.buildWhereClause).mockImplementation(() => "a");
+    await dh.fetchData(host);
+    asMock(host.buildWhereClause).mockImplementation(() => "b");
+    await dh.fetchData(host);
+    await dh.fetchData(host);
+    expect(count).toHaveBeenCalledTimes(3);
   });
   test("query failure sets error; stale request ignored", async () => {
     const layer = makeLayer({ queryFeatures: jest.fn(() => Promise.reject(new Error("boom"))) });
