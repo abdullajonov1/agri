@@ -38,6 +38,8 @@ export const onDashboardPackForNotifications = (host: LocalizationHost, pack: {
     host._notificationPaintFrame = requestAnimationFrame(() => {
       host._notificationPaintFrame = 0;
       if (!host._isMounted) return;
+      // The bell is the only consumer; load only if it is already open.
+      if (host.state.openToolbarMenu !== "notifications") return;
       host.beginNotificationPrefetch();
     });
   });
