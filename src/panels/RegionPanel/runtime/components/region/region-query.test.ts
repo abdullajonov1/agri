@@ -21,15 +21,13 @@ const mockGroupFeatures = jest.fn();
 jest.mock("../../../../../data/agri-stats-store", () => ({
   getRegionGroupFeaturesCached: (o: unknown): Promise<unknown[]> => mockGroupFeatures(o) as Promise<unknown[]>,
 }));
-const mockWaitPack = jest.fn();
-const mockGetPack = jest.fn();
-jest.mock("../../../../../store/agri-dashboard-store", () => ({
-  waitForDashboardPackReady: (ms: number): Promise<void> => mockWaitPack(ms) as Promise<void>,
-  getDashboardPack: (): unknown => mockGetPack() as unknown,
+const mockGetTableStats = jest.fn();
+jest.mock("../../../../../data/agri-table-facts", () => ({
+  getTableStats: (...a: unknown[]): Promise<unknown> => mockGetTableStats(...a) as Promise<unknown>,
 }));
-const mockMatchPack = jest.fn();
-jest.mock("../../../../../data/agri-dashboard-pack-match", () => ({
-  matchRegionDashboardPack: (...a: unknown[]): unknown => mockMatchPack(...a) as unknown,
+const mockSelectRows = jest.fn();
+jest.mock("../../../../../data/agri-table-facts-select", () => ({
+  selectRegionRows: (...a: unknown[]): unknown => mockSelectRows(...a) as unknown,
 }));
 const mockReserveLayer = { id: "reserve", loaded: true };
 jest.mock("../../../../../gis/agri-reserve-land-data-source", () => ({
@@ -290,9 +288,8 @@ describe("fetchRegionalData", () => {
     );
 
   beforeEach(() => {
-    mockWaitPack.mockReset().mockResolvedValue(undefined);
-    mockGetPack.mockReset().mockReturnValue({});
-    mockMatchPack.mockReset().mockReturnValue(null);
+    mockGetTableStats.mockReset().mockResolvedValue(null);
+    mockSelectRows.mockReset();
   });
 
   it("does nothing when unmounted or not connected", async () => {
@@ -343,24 +340,34 @@ describe("fetchRegionalData", () => {
     expect(h.state.selectedViloyatForDrillDown).toBeNull();
   });
 
-  it("prefers a matching dashboard pack over a query", async () => {
-    mockMatchPack.mockReturnValue({ totalArea: 200, rows: [{ name: "P", maydon: 50, percentage: 25 }] });
-    const h = withHost();
+  it("reads shared table facts and sends no layer query when available", async () => {
+    const factRows = [{ cropId: "1" }];
+    mockGetTableStats.mockResolvedValue({ rows: factRows });
+    mockSelectRows.mockReturnValue({ totalArea: 200, rows: [{ name: "P", maydon: 50, percentage: 25 }] });
+    const h = withHost({ lockedViloyat: "L" });
     await fetchRegionalData(h);
+    expect(mockGetTableStats).toHaveBeenCalledWith({ yil: "2024", viloyat: "L", lockedViloyat: "L" });
+    expect(mockSelectRows).toHaveBeenCalledWith(factRows, "tuman");
     expect(h.queryAggregates).not.toHaveBeenCalled();
-    expect(mockWaitPack).toHaveBeenCalledWith(2500);
-    expect(h.state.regionalData).toEqual({
-      viloyatlar: [{ name: "P", maydon: 50, percentage: 25 }],
-      tumanlar: [],
+    expect(h.state.regionalData).toMatchObject({
+      viloyatlar: [],
+      tumanlar: [{ name: "P", maydon: 50, percentage: 25 }],
       totalArea: 200,
     });
   });
 
-  it("never uses the Agri_table pack for reserve bars", async () => {
-    mockMatchPack.mockReturnValue({ totalArea: 200, rows: [{ name: "P", maydon: 50, percentage: 25 }] });
+  it("falls back to the layer query when facts are unavailable", async () => {
+    const h = withHost();
+    await fetchRegionalData(h);
+    expect(mockSelectRows).not.toHaveBeenCalled();
+    expect(h.queryAggregates).toHaveBeenCalledWith("viloyat", "W", "region");
+  });
+
+  it("still queries the reserve layer in reserve mode", async () => {
+    mockGetTableStats.mockResolvedValue({ rows: [] });
     const h = withHost({ reserveMode: true });
     await fetchRegionalData(h);
-    expect(mockWaitPack).not.toHaveBeenCalled();
+    expect(mockGetTableStats).not.toHaveBeenCalled();
     expect(h.queryAggregates).toHaveBeenCalledWith("viloyat", "W", "region");
     expect(h.state.regionalData.totalArea).toBe(40);
   });
