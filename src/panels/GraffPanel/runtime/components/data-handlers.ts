@@ -8,6 +8,7 @@ import { graffRegionalFiltersChanged } from "../../../../data/agri-graff-date";
 import type { VegetationIndiceType } from "../../../../gis/agri-polygon-api-source";
 import { graffLog } from "../graff-log";
 import { getTableStats } from "../../../../data/agri-table-facts";
+import { onCacheOffReset } from "../../../../shared/agri-cache-switch";
 import { getLockedViloyat } from "../../../../shared/agri-access-config";
 import { loadFarmerPage, type TablePage } from "./farmer-page";
 import { isGeographyOnlyFilter } from "./table-handlers";
@@ -207,8 +208,12 @@ function shareRequest<T>(
   return promise;
 }
 
-const countCaches = new WeakMap<object, SharedCache<number>>();
-const pageCaches = new WeakMap<object, SharedCache<__esri.FeatureSet>>();
+let countCaches = new WeakMap<object, SharedCache<number>>();
+let pageCaches = new WeakMap<object, SharedCache<__esri.FeatureSet>>();
+onCacheOffReset(() => {
+  countCaches = new WeakMap();
+  pageCaches = new WeakMap();
+});
 
 /** Facts hold the row count for year + region + district; null when unusable. */
 async function countFromFacts(host: GraffWidgetHost): Promise<number | null> {

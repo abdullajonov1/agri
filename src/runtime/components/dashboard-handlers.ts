@@ -8,6 +8,8 @@ import { agroV5Log } from "../../gis/agri-debug-log";
 import type { IMConfig, AgriPopupConfig } from "../../config";
 import type { AgriDashboardState, ChildSuffix } from "../widget";
 import type { IndicatorChildPropsSet } from "../AgriMapIndicatorDrawer";
+import { installCacheOffActionReset, isAgriCacheOn } from "../../shared/agri-cache-switch";
+import { clearAgriPersistentCache } from "../../data/agri-persistent-cache";
 import { clearDashboardCaches } from "../../data/agri-dashboard-cache-clear";
 import {
   buildIndicatorChildConfig,
@@ -64,6 +66,7 @@ const readMapSurfaceDetail = (event: Event): MapSurfaceEventDetail =>
   ((event as CustomEvent<MapSurfaceEventDetail | null>)?.detail || {}) as MapSurfaceEventDetail;
 
 const mountedAgriDashboardIds = new Set<string>();
+const cacheResetRemovers = new WeakMap<DashboardWidgetHost, () => void>();
 
 /**
  * Access + service URL module state. Idempotent; safe on every config change.
@@ -133,6 +136,14 @@ export function componentDidMount(host: DashboardWidgetHost): void {
   mountedAgriDashboardIds.add(String(host.props.id));
 
   document.documentElement.classList.add("agri-dashboard-active");
+  if (!isAgriCacheOn()) {
+    try {
+      clearAgriPersistentCache();
+    } catch (err) {
+      agroV5Log("AgriDashboard:persistent-clear-failed", { error: String(err) });
+    }
+  }
+  cacheResetRemovers.set(host, installCacheOffActionReset(document));
   host.setupMapSlotObserver();
   host.scheduleMapSlotLayout(true);
   host.scheduleMapLoadingWatchers();
@@ -283,6 +294,8 @@ export function componentWillUnmount(host: DashboardWidgetHost): void {
   host.detachMapLoadingWatchers();
   host.clearIndicatorOverlayLayout();
   host.removePortalHost();
+  cacheResetRemovers.get(host)?.();
+  cacheResetRemovers.delete(host);
   clearDashboardCaches();
 }
 

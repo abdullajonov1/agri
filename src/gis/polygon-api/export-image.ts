@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../shared/agri-cache-switch";
 /**
  * export-image client: GeoTIFF fetch (timeout + byte cap), session cache and
  * the sequential season-aware date walk.
@@ -38,7 +39,7 @@ import { parseExportImageIndexHeaders } from "./index-color";
 import { decodeExportImageTiff } from "./tiff-decode";
 
 /** Session cache: first click pays network+decode; repeats reuse the canvas. */
-const exportImageCache = new Map<string, Promise<PolygonExportImageResult>>();
+const exportImageCache = trackResultCache(new Map<string, Promise<PolygonExportImageResult>>());
 const EXPORT_IMAGE_CACHE_MAX = 24;
 
 function exportImageCacheKey(params: ExportImageRequestParams): string {

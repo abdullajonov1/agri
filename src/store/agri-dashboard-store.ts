@@ -16,6 +16,7 @@ import {
   removeAgriPersistentCache,
   setAgriPersistentCache,
 } from "../data/agri-persistent-cache";
+import { isAgriCacheOn } from "../shared/agri-cache-switch";
 import { agroV5Log } from "../gis/agri-debug-log";
 import { errorMessage } from "../shared/agri-plain-object";
 
@@ -51,6 +52,7 @@ function normalizePersistedPack(saved: DashboardPack): DashboardPack {
 export function getPersistedDashboardPack(
   packKey: string,
 ): DashboardPack | null {
+  if (!isAgriCacheOn()) return null;
   const id = dashboardPackPersistId(packKey);
   if (!id || id === "k_0") return null;
   const saved = getAgriPersistentCache<DashboardPack>(PACK_PERSIST_NS, id);

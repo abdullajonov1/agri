@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../../shared/agri-cache-switch";
 /**
  * Per-field Vegetatsiya Holati: each field's newest ndvi_status — inside its
  * crop's 10-day VH window, or its last reading earlier in the season when the
@@ -60,10 +61,10 @@ const EMPTY_SUMMARY = (startDate: string, endDate: string): VegetationLatestStat
   truncated: false,
 });
 
-export const vegetationLatestStatusCache = new Map<
+export const vegetationLatestStatusCache = trackResultCache(new Map<
   string,
   Promise<VegetationLatestStatusSummary>
->();
+>());
 const LATEST_STATUS_CACHE_MAX = 32;
 
 type Reading = {
@@ -561,7 +562,7 @@ async function withSeasonFallback(
   );
 }
 
-export const vegetationVhSummaryCache = new Map<string, Promise<VegetationLatestStatusSummary>>();
+export const vegetationVhSummaryCache = trackResultCache(new Map<string, Promise<VegetationLatestStatusSummary>>());
 const VH_SUMMARY_CACHE_MAX = 32;
 
 /**
@@ -714,10 +715,10 @@ export interface VegetationLatestStatusCounts {
   endDate: string;
 }
 
-export const vegetationLatestStatusCountsCache = new Map<
+export const vegetationLatestStatusCountsCache = trackResultCache(new Map<
   string,
   Promise<VegetationLatestStatusCounts>
->();
+>());
 const LATEST_STATUS_COUNTS_CACHE_MAX = 64;
 
 /**

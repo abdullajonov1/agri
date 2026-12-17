@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../shared/agri-cache-switch";
 import { combineAccessWhereIfFieldsExist } from "../../shared/agri-access-config";
 import { getAgriServiceUrls } from "../../shared/agri-service-urls";
 import { createSingletonLayerLoader } from "../../shared/agri-singleton-layer-loader";
@@ -219,10 +220,10 @@ export async function queryVegFeatures(
   });
 }
 /** In-flight / session cache so AgriPopup + AgriGraff share one FeatureServer hit. */
-export const vegetationSeriesByUniqueIdCache = new Map<
+export const vegetationSeriesByUniqueIdCache = trackResultCache(new Map<
   string,
   Promise<VegetationPolygonSeriesRow[]>
->();
+>());
 export const VEG_AVG_FIELDS = [
   "ndvi",
   "ndvi_min",
@@ -277,10 +278,10 @@ export interface VegetationRegionalTimeseriesParams {
    */
   avgFields?: string[];
 }
-export const vegetationRegionalTimeseriesCache = new Map<
+export const vegetationRegionalTimeseriesCache = trackResultCache(new Map<
   string,
   Promise<VegetationSeriesRow[]>
->();
+>());
 /** Normalizes an ArcGIS date attribute (epoch ms, Date, or string) to "YYYY-MM-DD". */
 export function formatArcgisDateToYmd(value: unknown): string | null {
   if (value == null) return null;
@@ -330,16 +331,16 @@ export interface VegetationScopeParams {
  * only worked against a layer that actually had those wide columns
  * (Agri_table_data doesn't).
  */
-export const vegetationAvailableDatesCache = new Map<string, Promise<string[]>>();
+export const vegetationAvailableDatesCache = trackResultCache(new Map<string, Promise<string[]>>());
 export interface VegetationLatestDateByRegion {
   region: number;
   /** Latest "YYYY-MM-DD" that has vegetation rows for this region. */
   date: string;
 }
-export const vegetationLatestDatesByRegionCache = new Map<
+export const vegetationLatestDatesByRegionCache = trackResultCache(new Map<
   string,
   Promise<VegetationLatestDateByRegion[]>
->();
+>());
 export function buildVegetationScopeClauses(params: {
   region?: number;
   district?: number;
@@ -392,15 +393,15 @@ export function buildVegetationScopeClauses(params: {
   }
   return clauses;
 }
-export const vegetationDistinctCropIdsCache = new Map<string, Promise<string[]>>();
-export const vegetationMaxRasterDateCache = new Map<string, Promise<string | null>>();
+export const vegetationDistinctCropIdsCache = trackResultCache(new Map<string, Promise<string[]>>());
+export const vegetationMaxRasterDateCache = trackResultCache(new Map<string, Promise<string | null>>());
 export interface VegetationAvgNdviUniqueRow {
   uniqueid: string;
   avgNdvi: number;
   maxPxAll: number;
   areaHa: number;
 }
-export const vegetationAvgNdviByUniqueIdCache = new Map<
+export const vegetationAvgNdviByUniqueIdCache = trackResultCache(new Map<
   string,
   Promise<{
     rows: VegetationAvgNdviUniqueRow[];
@@ -408,17 +409,17 @@ export const vegetationAvgNdviByUniqueIdCache = new Map<
     maxRecordCount: number;
     exceededTransferLimit: boolean;
   }>
->();
+>());
 export const vegetationAvgNdviOidCursorCache = new Map<
   string,
   Promise<VegetationAvgNdviUniqueRow[]>
 >();
-export const vegetationDistinctRegionsCache = new Map<string, Promise<number[]>>();
-export const vegetationDistinctDistrictsCache = new Map<string, Promise<number[]>>();
-export const vegetationMaxDateByRegionCache = new Map<
+export const vegetationDistinctRegionsCache = trackResultCache(new Map<string, Promise<number[]>>());
+export const vegetationDistinctDistrictsCache = trackResultCache(new Map<string, Promise<number[]>>());
+export const vegetationMaxDateByRegionCache = trackResultCache(new Map<
   string,
   Promise<Map<number, string>>
->();
+>());
 export interface VegetationStatusCountsParams extends VegetationScopeParams {
   /** "YYYY-MM-DD" */
   date: string;
@@ -448,14 +449,14 @@ export interface VegetationStatusCount {
 }
 export const VEG_STATUS_ROW_PAGE_SIZE = 2000;
 export const VEG_STATUS_ROW_MAX_PAGES = 250;
-export const vegetationStatusCountsCache = new Map<
+export const vegetationStatusCountsCache = trackResultCache(new Map<
   string,
   Promise<VegetationStatusCount[]>
->();
-export const vegetationAssignedUniqueIdsCache = new Map<
+>());
+export const vegetationAssignedUniqueIdsCache = trackResultCache(new Map<
   string,
   Map<string, string[]>
->();
+>());
 /**
  * Kill-switch for lightweight VH bar totals (groupBy ndvi_status only).
  * When true, **republic** overview uses status stats (fast).
@@ -468,10 +469,10 @@ export const REPUBLIC_VH_USE_STATUS_STATS = true;
  * Set false if bar totals must match exact vote before any VH bucket click.
  */
 export const REGION_VH_BAR_USE_STATUS_STATS = true;
-export const vegetationStatusStatsCache = new Map<
+export const vegetationStatusStatsCache = trackResultCache(new Map<
   string,
   Promise<VegetationStatusCount[]>
->();
+>());
 export function buildVegetationStatusWhere(
   params: VegetationStatusCountsParams,
 ): string {
@@ -543,14 +544,14 @@ export interface VegetationCropBreakdownRow {
   areaHa: number;
   fieldCount: number;
 }
-export const vegetationCropBreakdownCache = new Map<
+export const vegetationCropBreakdownCache = trackResultCache(new Map<
   string,
   Promise<VegetationCropBreakdownRow[]>
->();
-export const vegetationCropStatsCache = new Map<
+>());
+export const vegetationCropStatsCache = trackResultCache(new Map<
   string,
   Promise<VegetationCropBreakdownRow[]>
->();
+>());
 /** Crop cardinality is a short list; one page always covers it. */
 export const VEG_CROP_STATS_MAX_ROWS = 200;
 export function buildVegetationCropScopeWhere(
@@ -579,10 +580,10 @@ export interface VegetationRecentDayGroup {
   regions: VegetationRecentRegionRow[];
   totalFields: number;
 }
-export const vegetationRecentDaysCache = new Map<
+export const vegetationRecentDaysCache = trackResultCache(new Map<
   string,
   Promise<VegetationRecentDayGroup[]>
->();
+>());
 export function readVegAttr(
   attrs: AgriAttributes | null | undefined,
   ...names: string[]

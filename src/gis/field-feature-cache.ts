@@ -4,6 +4,7 @@
  * all need the same feature — they share one request.
  */
 import { AGRI_TABLE_JOIN_FIELD } from "./agri-table-data-source";
+import { onCacheOffReset } from "../shared/agri-cache-switch";
 import { escapeArcGIS } from "../data/agri-sql";
 import {
   buildUniqueidUpperEqualsWhere,
@@ -20,6 +21,9 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>();
+onCacheOffReset(() => {
+  cache.clear();
+});
 
 export const clearFieldFeatureCache = (): void => {
   cache.clear();

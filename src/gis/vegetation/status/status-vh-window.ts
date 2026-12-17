@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../../shared/agri-cache-switch";
 import { vegAccessCacheTag, type VegetationStatusCountsParams, getAgriVegetationIndicesLayer, queryVegFeatures, dateRangeInclusiveClause, formatArcgisDateToYmd, shiftYmd, agriVhLog, type VegQuery } from "../veg-base";
 import { escapeArcGIS } from "../../../data/agri-sql";
 import { buildSpatialJoinWhere } from "../../agri-table-data-source";
@@ -193,7 +194,7 @@ function buildEligibilityClause(
   return `(${parts.join(" OR ")})`;
 }
 
-export const vhWindowCache = new Map<string, Promise<VhCropWindow[]>>();
+export const vhWindowCache = trackResultCache(new Map<string, Promise<VhCropWindow[]>>());
 const VH_WINDOW_CACHE_MAX = 64;
 
 /**

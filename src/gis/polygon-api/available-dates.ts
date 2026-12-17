@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../shared/agri-cache-switch";
 /**
  * GET /v1/polygon/{uniqueid}/available-dates
  * Confirmed response shape: { uniqueid, region, year, count, dates: [] }
@@ -13,7 +14,7 @@ import {
 } from "./config";
 
 const availableDatesInFlight = new Map<string, Promise<string[]>>();
-const availableDatesCache = new Map<string, { dates: string[]; at: number }>();
+const availableDatesCache = trackResultCache(new Map<string, { dates: string[]; at: number }>());
 const AVAILABLE_DATES_TTL_MS = 60_000;
 const AVAILABLE_DATES_CACHE_MAX = 64;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;

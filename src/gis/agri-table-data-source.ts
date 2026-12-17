@@ -15,6 +15,7 @@ import {
   getLockedViloyat,
   onAccessWhereChange,
 } from "../shared/agri-access-config";
+import { trackResultCache } from "../shared/agri-cache-switch";
 import { getAgriServiceUrls } from "../shared/agri-service-urls";
 import {
   createSingletonLayerLoader,
@@ -84,7 +85,7 @@ interface AgriRecordCacheEntry {
   createdAt: number;
 }
 
-const agriRecordCache = new Map<string, AgriRecordCacheEntry>();
+const agriRecordCache = trackResultCache(new Map<string, AgriRecordCacheEntry>());
 
 function recordCacheKey(raw: string): string {
   return raw.replace(/[{}]/g, "").trim().toLowerCase();
@@ -520,7 +521,9 @@ const AREA_UNIQUEID_BOUNDS = [
   "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f",
 ];
 
-const agriTableAreaCache = new Map<string, Promise<Map<string, AgriTableAreaRow[]>>>();
+const agriTableAreaCache = trackResultCache(
+  new Map<string, Promise<Map<string, AgriTableAreaRow[]>>>(),
+);
 const AGRI_TABLE_AREA_CACHE_MAX = 16;
 
 /**

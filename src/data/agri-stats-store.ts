@@ -20,6 +20,7 @@ import {
   getAgriPersistentCache,
   setAgriPersistentCache,
 } from "./agri-persistent-cache";
+import { trackResultCache } from "../shared/agri-cache-switch";
 import {
   readLayerUrl,
   type AgriAttributes,
@@ -41,7 +42,7 @@ type CacheEntry<T> = {
 const STATS_CACHE_TTL_MS = AGRI_PERSIST_TTL_MS;
 const PERSIST_NS = "stats";
 
-const cache = new Map<string, CacheEntry<unknown>>();
+const cache = trackResultCache(new Map<string, CacheEntry<unknown>>());
 const inFlight = new Map<string, Promise<AgriStatFeature[]>>();
 
 function now(): number {

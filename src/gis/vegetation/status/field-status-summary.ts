@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../../shared/agri-cache-switch";
 import { loadArcGISJSAPIModules } from "jimu-arcgis";
 import { rememberAsync } from "../../../data/agri-persistent-cache";
 import { escapeArcGIS } from "../../../data/agri-sql";
@@ -26,7 +27,7 @@ export interface FieldStatusUniqueIdsParams {
   ndviStatus: string;
 }
 
-export const fieldStatusIdsCache = new Map<string, Promise<string[]>>();
+export const fieldStatusIdsCache = trackResultCache(new Map<string, Promise<string[]>>());
 
 function statusToCode(ndviStatus: string): number | null {
   const wanted = String(ndviStatus ?? "").trim().toLowerCase();
@@ -136,7 +137,7 @@ export interface FieldStatusRow {
 const BY_IDS_CACHE_NAMESPACE = "veg-field-status-by-ids";
 const BY_IDS_CHUNK_SIZE = 1000;
 
-export const fieldStatusByIdsCache = new Map<string, Promise<FieldStatusRow[]>>();
+export const fieldStatusByIdsCache = trackResultCache(new Map<string, Promise<FieldStatusRow[]>>());
 
 async function fetchStatusChunk(
   year: number,

@@ -3,6 +3,7 @@ import { type VHBarData, VH_TO_NDVI_STATUS } from "../../../../../localization/v
 import { buildVhBarComputeKey } from "../../../../../localization/vh-bar-aggregate";
 import { executeVhBarCompute } from "../../../../../localization/vh-bar-compute";
 import { agriLog } from "../../localization-log";
+import { onCacheOffReset, trackResultCache } from "../../../../../../shared/agri-cache-switch";
 import { syncMasterFilterSnapshot } from "../../../../../../data/agri-filter-store";
 import { resolveRegionNumberFromMaps, resolveDistrictNumberFromMaps, buildVhUniqueIdCacheKey } from "../../../../../localization/resolve-geo-codes";
 import { queryVegetationUniqueIdsForStatus } from "../../../../../../gis/agri-vegetation-data-source";
@@ -11,6 +12,9 @@ import { queryVegetationUniqueIdsForStatus } from "../../../../../../gis/agri-ve
 export const isVhYearSummaryScope = (host: LocalizationHost): boolean =>
   !(host.state.ndviDateLocked && String(host.state.ndviDate || "").trim()) &&
   !String(host.state.selectedFarmerInn || "").trim();
+
+/** Year + geography (viloyat/tuman) the calendar options in state were loaded for. */
+const dateOptionsGeo = new WeakMap<LocalizationHost, string>();
 
 /** Max entries kept in `_vhUniqueIdCache` (oldest inserted dropped first). */
 export const VH_UNIQUEID_CACHE_MAX = 96;
@@ -91,7 +95,7 @@ export const computeVhBarData = async (host: LocalizationHost): Promise<VHBarDat
       // the key does not change once those codes arrive. Underlying
       // vegetation queries are cached, so recomputing an empty scope is cheap.
       if (result && result.totalCount > 0) {
-        host._vhBarComputeMemo.set(key, result);
+        trackResultCache(host._vhBarComputeMemo).set(key, result);
         while (host._vhBarComputeMemo.size > 8) {
           const oldestKey = host._vhBarComputeMemo.keys().next().value;
           if (!oldestKey) break;
@@ -148,6 +152,7 @@ export const executeComputeVhBarData = async (host: LocalizationHost): Promise<V
   // Tag the resulting bar date with the geography this compute reads below;
   // by the time it resolves the user may already be on another viloyat.
   const geoKeyAtStart = host.makeVhBarDateGeoKey();
+  const datesScope = `${host.state.yil}|${geoKeyAtStart}`;
   const farmerInn = String(host.state.selectedFarmerInn || "").trim();
   return executeVhBarCompute({
     state: {
@@ -171,7 +176,13 @@ export const executeComputeVhBarData = async (host: LocalizationHost): Promise<V
       host._vhBarUsedDate = date;
       host._vhBarUsedDateGeo = date ? geoKeyAtStart : null;
     },
-    setState: (patch) => { host.setState(patch); },
+    setState: (patch) => {
+      if (patch.ndviDateOptions) dateOptionsGeo.set(host, datesScope);
+      host.setState(patch);
+    },
+    // The calendar does not depend on the crop: reuse it within one geography.
+    knownDates:
+      dateOptionsGeo.get(host) === datesScope ? (host.state.ndviDateOptions ?? null) : null,
     prefetchVhStatusUniqueIds: (date) => { host.prefetchVhStatusUniqueIds(date); },
     log: (phase, detail) => { agriLog(phase, detail); },
     farmerUniqueIds: farmerInn ? host._farmerMapUniqueIds : null,
@@ -224,9 +235,21 @@ export const getGeoScopedVhBarUsedDate = (host: LocalizationHost): string => {
   if (!date) return "";
   return host._vhBarUsedDateGeo === host.makeVhBarDateGeoKey() ? date : "";
 };
+const idListHosts = new WeakSet<LocalizationHost>();
+
+/** Cache off: forget the id lists at each user action, except while a status filter uses them. */
+const trackIdLists = (host: LocalizationHost): void => {
+  if (idListHosts.has(host)) return;
+  idListHosts.add(host);
+  onCacheOffReset(() => {
+    if (!host.state.vh) host._vhUniqueIdCache = {};
+  });
+};
+
 /** Write a uniqueid list, dropping the oldest entries past the cap. */
 export const setVhUniqueIdCacheEntry = (host: LocalizationHost, key: string, ids: string[]): void => {
   if (!key) return;
+  trackIdLists(host);
   host._vhUniqueIdCache[key] = ids;
   const keys = Object.keys(host._vhUniqueIdCache);
   const overflow = keys.length - VH_UNIQUEID_CACHE_MAX;

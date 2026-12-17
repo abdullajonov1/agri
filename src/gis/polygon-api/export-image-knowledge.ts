@@ -1,3 +1,4 @@
+import { isAgriCacheOn } from "../../shared/agri-cache-switch";
 /**
  * Everything learned from export-image responses: crop index seasons, regional
  * imagery gaps and proven scenes. Mirrored to localStorage so every widget
@@ -82,6 +83,7 @@ export function syncExportImageKnowledgeFromStorage(force = false): void {
     return;
   }
   lastKnowledgeSyncAt = now;
+  if (!isAgriCacheOn()) return;
   try {
     if (typeof localStorage === "undefined") return;
     const raw = localStorage.getItem(EXPORT_IMAGE_KNOWLEDGE_STORAGE_KEY);
@@ -116,6 +118,7 @@ export function syncExportImageKnowledgeFromStorage(force = false): void {
 }
 
 function persistExportImageKnowledge(): void {
+  if (!isAgriCacheOn()) return;
   try {
     if (typeof localStorage === "undefined") return;
     // Merge with what other widget instances wrote meanwhile.

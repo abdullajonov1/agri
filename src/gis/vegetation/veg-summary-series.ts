@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../shared/agri-cache-switch";
 import { loadArcGISJSAPIModules } from "jimu-arcgis";
 import { rememberAsync, removeAgriPersistentCache } from "../../data/agri-persistent-cache";
 import { escapeArcGIS, isExactArcGisYmd } from "../../data/agri-sql";
@@ -191,10 +192,10 @@ export function mapSummaryRows(rows: AgriAttributes[]): VegetationSeriesRow[] {
   return [...mapped].sort((a, b) => dateKey(a) - dateKey(b));
 }
 
-export const vegetationSummaryTimeseriesCache = new Map<
+export const vegetationSummaryTimeseriesCache = trackResultCache(new Map<
   string,
   Promise<VegetationSeriesRow[]>
->();
+>());
 
 async function fetchSummaryRows(where: string): Promise<VegetationSeriesRow[]> {
   const [esriRequest] = await loadArcGISJSAPIModules(["esri/request"]);
@@ -217,10 +218,10 @@ async function fetchSummaryRows(where: string): Promise<VegetationSeriesRow[]> {
   return mapSummaryRows(features.map((f) => f.attributes ?? {}));
 }
 
-export const vegetationSummaryScopeCache = new Map<
+export const vegetationSummaryScopeCache = trackResultCache(new Map<
   string,
   Promise<VegetationSeriesRow[]>
->();
+>());
 
 function errorReason(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -308,7 +309,7 @@ export async function queryIndexSummaryTimeseries(
   }
 }
 
-export const vegetationSummaryDatesCache = new Map<string, Promise<string[]>>();
+export const vegetationSummaryDatesCache = trackResultCache(new Map<string, Promise<string[]>>());
 
 function buildSummaryDatesWhere(params: { region?: number; district?: number }): string | null {
   const clauses: string[] = [];

@@ -10,6 +10,7 @@ import type Geometry from "esri/geometry/Geometry";
 import type Extent from "esri/geometry/Extent";
 import { isValidMapExtent } from "../feature-layer-data";
 import { agroV5Log } from "../agri-debug-log";
+import { onCacheOffReset } from "../../shared/agri-cache-switch";
 import { DISTRICT_LABEL_FIELD_PREF, pickField } from "./boundary-fields";
 import type { ViloyatDistrictFilter } from "./boundary-where";
 import { filterDistrictFeaturesToViloyat, pickDistrictFeatures } from "./boundary-where";
@@ -116,7 +117,11 @@ async function queryAllPages(
 const MAX_CACHE_ENTRIES_PER_LAYER = 50;
 
 /** Outlines never change in a session: share resolved / in-flight results. */
-const outlineCache = new WeakMap<FeatureLayer, Map<string, Promise<unknown>>>();
+let outlineCache = new WeakMap<FeatureLayer, Map<string, Promise<unknown>>>();
+/** Cache off: saved results are dropped at the start of each user action. */
+onCacheOffReset(() => {
+  outlineCache = new WeakMap();
+});
 
 /** Cache `load()` per layer + key; rejected or empty results are dropped. */
 function cachedPerLayer<T>(
@@ -354,7 +359,10 @@ const EMPTY_RESULT: OutlineQueryResult = {
 };
 
 /** Viloyat district sets (client-filtered), loaded or in flight, per layer. */
-const loadedDistricts = new WeakMap<FeatureLayer, Map<string, Promise<Graphic[]>>>();
+let loadedDistricts = new WeakMap<FeatureLayer, Map<string, Promise<Graphic[]>>>();
+onCacheOffReset(() => {
+  loadedDistricts = new WeakMap();
+});
 
 function trackViloyatDistricts(
   layer: FeatureLayer,

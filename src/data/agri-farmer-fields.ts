@@ -6,6 +6,7 @@
 import { getAgriTableDataLayer } from "../gis/agri-table-data-source";
 import { wrapStatsWhereWithAccess } from "../controller/agri-where-builder";
 import { onAccessWhereChange } from "../shared/agri-access-config";
+import { trackResultCache } from "../shared/agri-cache-switch";
 import { escapeArcGIS } from "./agri-sql";
 import { dedupedQueryFeatures } from "./agri-query-gateway";
 
@@ -36,7 +37,7 @@ export const FARMER_FIELD_OUT_FIELDS: readonly string[] = [
   "turi", "vh", "viloyat", "region", "district", "yil",
 ];
 
-const cache = new Map<string, Promise<FarmerFieldRow[]>>();
+const cache = trackResultCache(new Map<string, Promise<FarmerFieldRow[]>>());
 
 export function resetFarmerFieldsCache(): void {
   cache.clear();

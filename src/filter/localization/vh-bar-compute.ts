@@ -53,6 +53,8 @@ export type VhBarComputeDeps = {
   setState: (patch: VhBarStatePatch) => void;
   prefetchVhStatusUniqueIds: (date: string) => void;
   log: (phase: string, detail?: Record<string, unknown>) => void;
+  /** Calendar dates already loaded for this viloyat/tuman and year. */
+  knownDates?: string[] | null;
   /** Header STIR selection — uniqueids of that farmer's parcels. */
   farmerUniqueIds?: string[] | null;
   /** The farmer's fields (crop + area) from the one search query. */
@@ -283,6 +285,8 @@ export async function executeVhBarCompute(
     // Calendar options (viloyat / tuman only) load beside the VH stats.
     const datesPromise = republic
       ? Promise.resolve([] as string[])
+      : deps.knownDates?.length
+      ? Promise.resolve(deps.knownDates)
       : queryVegetationAvailableDates({
           region: regionNum,
           district: districtNum,

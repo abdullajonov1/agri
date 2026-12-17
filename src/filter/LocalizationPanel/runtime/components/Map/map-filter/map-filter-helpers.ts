@@ -8,6 +8,7 @@ import { buildDefinitionExpressionDigest, isEmptyMapExtent } from "../../../../.
 import { agriLog, debugCatch } from "../../localization-log";
 import { collectShownRegionYearQueryTargets, readQueryableDefinitionExpression, unionMapExtents } from "../../../../../localization/map-shown-extent";
 import { hideRegionYearParentsForRepublic, holdRegionYearParentsHidden } from "../region-year-layers";
+import { trackResultCache } from "../../../../../../shared/agri-cache-switch";
 import { arcgisEaseInOut, errorMessage, errorName } from "../../../../../../shared/agri-plain-object";
 
 /** Tell the dashboard shell to show/hide the "no data found" map overlay. */
@@ -146,7 +147,7 @@ export const getPolygonAreasWithCurrentFilter = async (host: LocalizationHost, o
     return areas;
   })();
 
-  host._polygonAreaQueryCache.set(cacheKey, request);
+  trackResultCache(host._polygonAreaQueryCache).set(cacheKey, request);
   while (host._polygonAreaQueryCache.size > 6) {
     const oldestKey = host._polygonAreaQueryCache.keys().next().value;
     if (!oldestKey) break;

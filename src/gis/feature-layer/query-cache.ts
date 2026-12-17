@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../shared/agri-cache-switch";
 /**
  * Query URL resolution, the shared one-hour query caches, and small helpers
  * (layer label, extent validation, opt-in debug log) used by every query path.
@@ -36,10 +37,10 @@ export const QUERY_CACHE_TTL_MS = 60 * 60 * 1000;
 export type AgriStatsRow = Record<string, unknown>;
 
 type TimedPromiseCache<T> = Map<string, { expires: number; value: Promise<T> }>;
-export const queryCountCache: TimedPromiseCache<number> = new Map();
-export const queryStatsCache: TimedPromiseCache<AgriStatsRow[]> = new Map();
+export const queryCountCache: TimedPromiseCache<number> = trackResultCache(new Map());
+export const queryStatsCache: TimedPromiseCache<AgriStatsRow[]> = trackResultCache(new Map());
 /** Raw REST JSON responses — shape depends on the query parameters. */
-export const queryJsonCache: TimedPromiseCache<unknown> = new Map();
+export const queryJsonCache: TimedPromiseCache<unknown> = trackResultCache(new Map());
 
 export function pruneTimedCache<T>(
   cache: TimedPromiseCache<T>,

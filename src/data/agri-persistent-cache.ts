@@ -8,6 +8,8 @@
  * Do NOT store huge uniqueid lists or FeatureLayer instances here.
  */
 
+import { isAgriCacheOn } from "../shared/agri-cache-switch";
+
 export const AGRI_PERSIST_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 const STORAGE_PREFIX = "agri_v5_pc:";
@@ -92,6 +94,7 @@ export function getAgriPersistentCache<T>(
   namespace: string,
   key: string,
 ): T | null {
+  if (!isAgriCacheOn()) return null;
   const store = storage();
   if (!store || !key) return null;
   const fk = fullKey(namespace, key);
@@ -114,6 +117,7 @@ export function setAgriPersistentCache<T>(
   value: T,
   ttlMs: number = AGRI_PERSIST_TTL_MS,
 ): boolean {
+  if (!isAgriCacheOn()) return false;
   const store = storage();
   if (!store || !key) return false;
   const fk = fullKey(namespace, key);

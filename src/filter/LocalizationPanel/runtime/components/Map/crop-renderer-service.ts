@@ -5,6 +5,7 @@ import type { LocalizationHost } from "../host";
 import type { AgriMapLayer } from "../../../../localization/agri-map-layer";
 import { featureAttributes, isPresentValue } from "../../../../localization/agri-map-layer";
 import { firstCollectionArray } from "../../../../../gis/agri-layer-types";
+import { trackResultCache } from "../../../../../shared/agri-cache-switch";
 import { errorMessage } from "../../../../../shared/agri-plain-object";
 
 export const getCropRendererTargetLayers = (host: LocalizationHost): AgriMapLayer[] => {
@@ -51,12 +52,15 @@ export const getCropRendererTargetLayers = (host: LocalizationHost): AgriMapLaye
  * Cyrillic / apostrophe variants, so every polygon falls through to
  * defaultSymbol (uniform blue-grey).
  */
+
 export const queryDistinctCropValues = async (
   host: LocalizationHost,
   layer: AgriMapLayer,
   field: string,
   where: string,
 ): Promise<string[]> => {
+  // Cache off: the names are dropped at each user action (renderers stay applied).
+  trackResultCache(host._cropDistinctValueCache);
   const cacheKey = host.cropDistinctCacheKey(layer, field, where);
   const cached = host._cropDistinctValueCache.get(cacheKey);
   if (cached) return cached;

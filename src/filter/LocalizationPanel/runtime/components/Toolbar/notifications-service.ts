@@ -7,6 +7,7 @@ import { regionSoatoToDisplayName } from "../../../../../gis/feature-layer-data"
 import { translateAgriPlaceForDisplay } from "../../../../../shared/agri-place-display";
 import type { LocalizationHost } from "../host";
 import { agriLog } from "../localization-log";
+import { isAgriCacheOn } from "../../../../../shared/agri-cache-switch";
 import { errorMessage } from "../../../../../shared/agri-plain-object";
 
 /** localStorage hit only — no layer load and no statistics request. */
@@ -62,6 +63,12 @@ export const beginNotificationPrefetch = (host: LocalizationHost): void => {
 };
 
 export const onNotificationsMenuOpened = (host: LocalizationHost): void => {
+  // Cache off: every bell opening asks the server again.
+  if (!isAgriCacheOn() && host._notificationWidgetsReady) {
+    host._notificationLoadStarted = false;
+    void host.loadNotificationFeed();
+    return;
+  }
   if (host.state.notificationError) {
     if (!host._notificationWidgetsReady) return;
     host._notificationLoadStarted = false;

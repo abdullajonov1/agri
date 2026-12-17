@@ -1,3 +1,4 @@
+import { trackResultCache } from "../../../shared/agri-cache-switch";
 import { loadArcGISJSAPIModules } from "jimu-arcgis";
 import { rememberAsync } from "../../../data/agri-persistent-cache";
 import { escapeArcGIS } from "../../../data/agri-sql";
@@ -87,10 +88,10 @@ export function mapStatusCountRows(rows: AgriAttributes[]): VegetationStatusCoun
   return mapped;
 }
 
-export const statusCountsSummaryCache = new Map<
+export const statusCountsSummaryCache = trackResultCache(new Map<
   string,
   Promise<VegetationLatestStatusCounts>
->();
+>());
 
 const OUT_STATISTICS = JSON.stringify([
   { statisticType: "sum", onStatisticField: "area_ha", outStatisticFieldName: "area_ha_sum" },
@@ -108,7 +109,7 @@ const REGION_ROWS_LIMIT = 2000;
 const REGION_CACHE_NAMESPACE = "status-summary-region";
 
 /** One region's rows by district/crop/status; null when too large to trust. */
-export const statusCountsRegionCache = new Map<string, Promise<AgriAttributes[] | null>>();
+export const statusCountsRegionCache = trackResultCache(new Map<string, Promise<AgriAttributes[] | null>>());
 
 async function queryStatusFeatures(
   where: string,
