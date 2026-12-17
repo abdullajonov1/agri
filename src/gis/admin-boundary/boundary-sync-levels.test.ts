@@ -5,13 +5,14 @@ import type EsriMap from "esri/Map";
 import type { BoundaryModules, AdminBoundaryView } from "./boundary-modules";
 import type { BoundarySyncContext } from "./boundary-sync-context";
 import type { OutlineQueryOptions, OutlineQueryResult } from "./boundary-outline-query";
-import type { DistrictFsSyncOptions, DistrictFsSyncResult } from "./boundary-fs-sync";
+import type Graphic from "esri/Graphic";
 
 type Props = Record<string, unknown>;
 
 const mockGetDetached = jest.fn<Promise<FeatureLayer>, [unknown, string]>();
 const mockDraw = jest.fn<Promise<OutlineQueryResult>, [OutlineQueryOptions]>();
-const mockFsSync = jest.fn<Promise<DistrictFsSyncResult>, [DistrictFsSyncOptions]>();
+const mockFindLoaded = jest.fn<Promise<Graphic[] | null>, [FeatureLayer, unknown]>();
+const mockDrawLoaded = jest.fn<OutlineQueryResult, [OutlineQueryOptions, Graphic[]]>();
 
 jest.mock("./boundary-modules", () => ({
   getAgriDistrictBoundaryUrl: () => "https://s/district/3",
@@ -20,9 +21,8 @@ jest.mock("./boundary-modules", () => ({
 }));
 jest.mock("./boundary-outline-query", () => ({
   queryAndDrawOutline: (opts: OutlineQueryOptions) => mockDraw(opts),
-}));
-jest.mock("./boundary-fs-sync", () => ({
-  syncDistrictsViaMapFeatureLayer: (opts: DistrictFsSyncOptions) => mockFsSync(opts),
+  findLoadedDistrictFeatures: (l: FeatureLayer, t: unknown) => mockFindLoaded(l, t),
+  drawLoadedOutline: (o: OutlineQueryOptions, f: Graphic[]) => mockDrawLoaded(o, f),
 }));
 
 import { syncSingleDistrict } from "./boundary-sync-district";
@@ -67,6 +67,7 @@ function makeCtx(overrides: Partial<BoundarySyncContext> = {}): BoundarySyncCont
     tuman: "",
     parentCod: 1703,
     districtCode: null,
+    isStale: () => false,
     ...overrides,
   };
 }
@@ -74,6 +75,7 @@ function makeCtx(overrides: Partial<BoundarySyncContext> = {}): BoundarySyncCont
 beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  mockFindLoaded.mockResolvedValue(null);
 });
 
 describe("syncSingleDistrict", () => {
@@ -106,6 +108,29 @@ describe("syncSingleDistrict", () => {
     expect(mockDraw.mock.calls[0][0].where).toContain("Quva");
   });
 
+  test("draws from the loaded viloyat polygons without querying", async () => {
+    mockGetDetached.mockResolvedValue(layerWithFields("soato"));
+    const loaded = [{ attributes: { soato: 1703212 } }] as unknown as Graphic[];
+    mockFindLoaded.mockResolvedValue(loaded);
+    mockDrawLoaded.mockReturnValue(drawResult(1));
+    const ctx = makeCtx({ tuman: "Quva", districtCode: "1703212" });
+    const res = await syncSingleDistrict(ctx);
+    expect(res).toEqual({ extent: VALID, level: "district" });
+    expect(mockDraw).not.toHaveBeenCalled();
+    expect(mockDrawLoaded.mock.calls[0][1]).toBe(loaded);
+    expect(mockDrawLoaded.mock.calls[0][0]).toMatchObject({ districtStyle: true, outlineWidth: 0.85 });
+    expect(mockFindLoaded.mock.calls[0][1]).toMatchObject({ parentCod: 1703, districtCode: "1703212", tuman: "Quva" });
+  });
+
+  test("a stale run draws nothing", async () => {
+    mockGetDetached.mockResolvedValue(layerWithFields("soato"));
+    const ctx = makeCtx({ tuman: "Quva", districtCode: "1703212", isStale: () => true });
+    const res = await syncSingleDistrict(ctx);
+    expect(res.extent).toBeNull();
+    expect(mockDraw).not.toHaveBeenCalled();
+    expect(mockDrawLoaded).not.toHaveBeenCalled();
+  });
+
   test("nothing drawn anywhere -> null extent", async () => {
     mockGetDetached.mockRejectedValue(new Error("down"));
     const res = await syncSingleDistrict(makeCtx({ tuman: "Quva" }));
@@ -114,25 +139,24 @@ describe("syncSingleDistrict", () => {
 });
 
 describe("syncRegionWithDistricts", () => {
-  test("uses live FS districts when available and skips query fallback", async () => {
+  test("draws every district with ONE generalized query on the label layer only", async () => {
+    mockGetDetached.mockResolvedValue(layerWithFields("soato"));
     mockDraw.mockResolvedValue(drawResult(1));
-    mockFsSync.mockResolvedValue({ count: 14, mode: "fs:soato", field: "soato", url: "u" });
     const ctx = makeCtx({ selection: { districtNames: [" Quva ", ""], districtCodes: [1703212] } });
     const res = await syncRegionWithDistricts(ctx);
     expect(res).toEqual({ extent: VALID, level: "region" });
-    expect(mockDraw).toHaveBeenCalledTimes(1);
+    expect(mockDraw).toHaveBeenCalledTimes(2);
     expect(mockDraw.mock.calls[0][0]).toMatchObject({ outlineWidth: 2.4 });
-    expect(mockFsSync.mock.calls[0][0]).toMatchObject({
-      parentCod: 1703,
-      districtNames: ["Quva"],
-      districtCodes: [1703212],
-      bordersVisible: true,
+    expect(mockDraw.mock.calls[1][0]).toMatchObject({
+      districtStyle: true,
+      labelLayerOnly: true,
+      maxAllowableOffset: 5,
+      viloyatFilter: { parentCod: 1703, districtNames: ["Quva"], districtCodes: [1703212] },
     });
-    expect(mockGetDetached).not.toHaveBeenCalled();
+    expect(mockDraw.mock.calls[1][0].where).toContain("soato");
   });
 
   test("falls back to queries, rejecting neighbour spill, then spatial contains", async () => {
-    mockFsSync.mockResolvedValue({ count: 0, mode: "none", field: null, url: "" });
     mockGetDetached.mockResolvedValue(layerWithFields("soato"));
     mockDraw.mockImplementation((opts) => {
       if (opts.outlineWidth === 2.4) return Promise.resolve(drawResult(1));
@@ -148,8 +172,31 @@ describe("syncRegionWithDistricts", () => {
     expect(ctx.districtOutline.removeAll).toHaveBeenCalled();
   });
 
+  test("a failing service falls back to the next candidate service", async () => {
+    mockGetDetached
+      .mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValue(layerWithFields("soato"));
+    mockDraw.mockResolvedValue(drawResult(1));
+    await syncRegionWithDistricts(makeCtx());
+    expect(mockGetDetached.mock.calls.map((c) => c[1])).toEqual(["https://s/tuman/0", "https://s/district/3"]);
+    expect(mockDraw).toHaveBeenCalledTimes(2);
+  });
+
+  test("a stale run does not draw districts over the newer sync", async () => {
+    let stale = false;
+    mockDraw.mockImplementation(() => {
+      stale = true;
+      return Promise.resolve(drawResult(1));
+    });
+    const ctx = makeCtx({ isStale: () => stale });
+    const res = await syncRegionWithDistricts(ctx);
+    expect(res.level).toBe("region");
+    expect(mockDraw).toHaveBeenCalledTimes(1);
+    expect(mockGetDetached).not.toHaveBeenCalled();
+  });
+
   test("invalid region extent yields null", async () => {
-    mockFsSync.mockResolvedValue({ count: 3, mode: "fs", field: null, url: "u" });
+    mockGetDetached.mockResolvedValue(layerWithFields("soato"));
     mockDraw.mockResolvedValue(drawResult(1, null));
     const res = await syncRegionWithDistricts(makeCtx({ bordersVisible: false }));
     expect(res).toEqual({ extent: null, level: "region" });

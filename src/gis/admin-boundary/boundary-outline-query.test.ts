@@ -8,7 +8,13 @@ import type GraphicsLayer from "esri/layers/GraphicsLayer";
 import type Graphic from "esri/Graphic";
 import type Extent from "esri/geometry/Extent";
 import type { AdminBoundaryView } from "./boundary-modules";
-import { extentFromFeatures, queryAndDrawOutline, queryLayerExtentOnly } from "./boundary-outline-query";
+import {
+  drawLoadedOutline,
+  extentFromFeatures,
+  findLoadedDistrictFeatures,
+  queryAndDrawOutline,
+  queryLayerExtentOnly,
+} from "./boundary-outline-query";
 
 type Props = Record<string, unknown>;
 
@@ -247,6 +253,175 @@ describe("queryAndDrawOutline", () => {
     // outlines only on outline layer (no label text there for district style)
     expect(out.added).toHaveLength(2);
     expect(graphicsItems.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("generalized district queries", () => {
+  const run = (layer: FeatureLayer, extra: Props = {}) =>
+    queryAndDrawOutline({
+      queryLayer: layer,
+      outlineLayer: outlineLayer().layer,
+      Graphic: GraphicCls,
+      where: "soato >= 1708000",
+      view: null,
+      outlineWidth: 1,
+      bordersVisible: true,
+      ...extra,
+    });
+
+  test("sends maxAllowableOffset and keeps it in the cache key", async () => {
+    const { layer, queries } = fakeQueryLayer([{ features: [feat({ OID: 1 })] }]);
+    await run(layer, { maxAllowableOffset: 5 });
+    await run(layer, { maxAllowableOffset: 5 });
+    expect(queries).toHaveLength(1);
+    expect(queries[0].maxAllowableOffset).toBe(5);
+    await run(layer);
+    expect(queries).toHaveLength(2);
+    expect(queries[1].maxAllowableOffset).toBeUndefined();
+  });
+
+  test("a stale run computes the extent but draws nothing", async () => {
+    const out = outlineLayer();
+    const { layer } = fakeQueryLayer([{ features: [feat({ OID: 1 }, ext(0, 3))] }]);
+    const res = await queryAndDrawOutline({
+      queryLayer: layer,
+      outlineLayer: out.layer,
+      Graphic: GraphicCls,
+      where: "x=1",
+      view: null,
+      outlineWidth: 1,
+      bordersVisible: true,
+      isStale: () => true,
+    });
+    expect(out.added).toHaveLength(0);
+    expect(res.extent).toMatchObject({ xmin: 0, xmax: 3 });
+  });
+});
+
+describe("label-layer-only district overview", () => {
+  function setup() {
+    const graphicsItems: Props[] = [];
+    const layers: Props[] = [];
+    const map = {
+      layers: { find: (p: (l: Props) => boolean) => layers.find(p), get length() { return layers.length; } },
+      add: (l: Props) => layers.push(l),
+      remove: jest.fn(),
+      reorder: jest.fn(),
+    };
+    const view = {
+      map,
+      graphics: { add: (g: Props) => graphicsItems.push(g), remove: jest.fn(), toArray: () => graphicsItems.slice() },
+    } as unknown as AdminBoundaryView;
+    return { view, graphicsItems, layers };
+  }
+  const options = (view: AdminBoundaryView, layer: FeatureLayer, out: GraphicsLayer, flClass: unknown): Parameters<typeof queryAndDrawOutline>[0] => ({
+    queryLayer: layer,
+    outlineLayer: out,
+    Graphic: GraphicCls,
+    FeatureLayer: flClass as typeof FeatureLayer,
+    where: "x=1",
+    view,
+    outlineWidth: 0.75,
+    bordersVisible: true,
+    districtStyle: true,
+    withLabels: true,
+    labelLayerOnly: true,
+  });
+
+  test("publishes only the client label FeatureLayer", async () => {
+    const { view, graphicsItems, layers } = setup();
+    const out = outlineLayer();
+    const { layer } = fakeQueryLayer([{ features: [feat({ name: "Quva" })] }], { fields: ["name"] });
+    class FakeFL {
+      constructor(props: Props) {
+        Object.assign(this, props);
+      }
+    }
+    await queryAndDrawOutline(options(view, layer, out.layer, FakeFL));
+    expect(out.added).toHaveLength(0);
+    expect(graphicsItems).toHaveLength(0);
+    expect(layers).toHaveLength(1);
+  });
+
+  test("falls back to view.graphics when the label layer publishes nothing", async () => {
+    const { view, graphicsItems } = setup();
+    const { layer } = fakeQueryLayer([{ features: [feat({ name: "Quva" })] }], { fields: ["name"] });
+    await queryAndDrawOutline(options(view, layer, outlineLayer().layer, null));
+    expect(graphicsItems.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("findLoadedDistrictFeatures", () => {
+  const filter = { parentCod: 1708, viloyat: "Andijon", districtNames: [], districtCodes: [] };
+  const loadViloyat = (layer: FeatureLayer) =>
+    queryAndDrawOutline({
+      queryLayer: layer,
+      outlineLayer: outlineLayer().layer,
+      Graphic: GraphicCls,
+      where: "soato >= 1708000",
+      view: null,
+      outlineWidth: 1,
+      bordersVisible: true,
+      districtStyle: true,
+      withLabels: true,
+      viloyatFilter: filter,
+    });
+  const quva = feat({ soato: 1708212, tuman_nomi: "Quva tumani" });
+  const rishton = feat({ soato: 1708220, tuman_nomi: "Rishton tumani" });
+  const target = { parentCod: 1708, districtCode: "1708220", tuman: "Rishton" };
+
+  test("returns null when nothing was loaded for the viloyat", async () => {
+    const { layer } = fakeQueryLayer([]);
+    expect(await findLoadedDistrictFeatures(layer, target)).toBeNull();
+  });
+
+  test("returns the district polygon of a loaded viloyat without a query", async () => {
+    const { layer, queries } = fakeQueryLayer([{ features: [quva, rishton] }]);
+    await loadViloyat(layer);
+    expect(await findLoadedDistrictFeatures(layer, target)).toEqual([rishton]);
+    expect(await findLoadedDistrictFeatures(layer, { ...target, districtCode: null, tuman: "Quva" })).toEqual([quva]);
+    expect(queries).toHaveLength(1);
+  });
+
+  test("waits for a load still in flight", async () => {
+    const { layer, queries } = fakeQueryLayer([{ features: [quva, rishton] }]);
+    const loading = loadViloyat(layer);
+    expect(await findLoadedDistrictFeatures(layer, target)).toEqual([rishton]);
+    await loading;
+    expect(queries).toHaveLength(1);
+  });
+
+  test("returns null when the load failed or the district is not in it", async () => {
+    const failing = fakeQueryLayer([new Error("down")]);
+    await loadViloyat(failing.layer);
+    expect(await findLoadedDistrictFeatures(failing.layer, target)).toBeNull();
+    const ok = fakeQueryLayer([{ features: [quva] }]);
+    await loadViloyat(ok.layer);
+    expect(await findLoadedDistrictFeatures(ok.layer, target)).toBeNull();
+  });
+});
+
+describe("drawLoadedOutline", () => {
+  test("draws already loaded features with no query and returns their extent", () => {
+    const out = outlineLayer();
+    const { layer, queries } = fakeQueryLayer([]);
+    const res = drawLoadedOutline(
+      {
+        queryLayer: layer,
+        outlineLayer: out.layer,
+        Graphic: GraphicCls,
+        where: "",
+        view: null,
+        outlineWidth: 0.85,
+        bordersVisible: true,
+        districtStyle: true,
+        withLabels: true,
+      },
+      [feat({ name: "Quva" }, ext(2, 4))],
+    );
+    expect(queries).toHaveLength(0);
+    expect(out.added).toHaveLength(1);
+    expect(res).toMatchObject({ featureCount: 1, extent: { xmin: 2, xmax: 4 } });
   });
 });
 

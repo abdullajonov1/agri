@@ -8,6 +8,8 @@ type Props = Record<string, unknown>;
 
 const mockGetDetached = jest.fn<Promise<FeatureLayer>, [unknown, string]>();
 const mockExtentOnly = jest.fn<Promise<Extent | null>, [FeatureLayer | null, string]>();
+const mockFindLoaded = jest.fn<Promise<unknown[] | null>, [FeatureLayer, unknown]>();
+const mockFeaturesExtent = jest.fn<Extent | null, [unknown[]]>();
 const mockSyncDistrict = jest.fn<Promise<AgriAdminBoundarySyncResult>, [BoundarySyncContext]>();
 const mockSyncRegion = jest.fn<Promise<AgriAdminBoundarySyncResult>, [BoundarySyncContext]>();
 const mockLoadModules = jest.fn();
@@ -31,6 +33,8 @@ jest.mock("./boundary-modules", () => ({
 }));
 jest.mock("./boundary-outline-query", () => ({
   queryLayerExtentOnly: (l: FeatureLayer | null, w: string) => mockExtentOnly(l, w),
+  findLoadedDistrictFeatures: (l: FeatureLayer, t: unknown) => mockFindLoaded(l, t),
+  extentFromFeatures: (f: unknown[]) => mockFeaturesExtent(f),
 }));
 jest.mock("./boundary-sync-district", () => ({
   syncSingleDistrict: (ctx: BoundarySyncContext) => mockSyncDistrict(ctx),
@@ -99,6 +103,7 @@ beforeEach(() => {
     IdentityManager: "IM",
   });
   mockGetDetached.mockResolvedValue(queryLayer());
+  mockFindLoaded.mockResolvedValue(null);
   mockSyncDistrict.mockResolvedValue({ extent: VALID, level: "district" });
   mockSyncRegion.mockResolvedValue({ extent: VALID, level: "region" });
 });
@@ -130,6 +135,16 @@ describe("queryAgriAdminBoundaryExtentOnly", () => {
     const res = await queryAgriAdminBoundaryExtentOnly({ tuman: "Quva", districtCode: "1730212" });
     expect(res).toEqual({ extent: VALID, level: "district" });
     expect(mockGetDetached.mock.calls.map((c) => c[1])).toEqual(["https://s/tuman/0", "https://s/district/3"]);
+  });
+
+  test("tuman -> extent of the already loaded viloyat polygons, no extent query", async () => {
+    mockGetDetached.mockResolvedValue(queryLayer(["soato"]));
+    mockFindLoaded.mockResolvedValue([{ attributes: { soato: 1730212 } }]);
+    mockFeaturesExtent.mockReturnValue(VALID);
+    const res = await queryAgriAdminBoundaryExtentOnly({ viloyat: "Farg'ona", regionCode: 1730, tuman: "Quva", districtCode: "1730212" });
+    expect(res).toEqual({ extent: VALID, level: "district" });
+    expect(mockFindLoaded.mock.calls[0][1]).toMatchObject({ parentCod: 1730, districtCode: "1730212", tuman: "Quva" });
+    expect(mockExtentOnly).not.toHaveBeenCalled();
   });
 
   test("module load failure -> level none", async () => {
@@ -167,6 +182,23 @@ describe("syncAgriAdminBoundaries", () => {
     const res = await syncAgriAdminBoundaries(view, {});
     expect(res).toEqual({ extent: null, level: "none" });
     expect(map.layers.items.every((l) => l.visible === false)).toBe(true);
+  });
+
+  test("an overlapping newer sync, a clear or a hide marks the older run stale", async () => {
+    const { view } = fakeView();
+    await syncAgriAdminBoundaries(view, { regionCode: 1703 });
+    const first = mockSyncRegion.mock.calls[0][0];
+    expect(first.isStale()).toBe(false);
+    await syncAgriAdminBoundaries(view, { viloyat: "Andijon", tuman: "Quva" });
+    expect(first.isStale()).toBe(true);
+    const second = mockSyncDistrict.mock.calls[0][0];
+    expect(second.isStale()).toBe(false);
+    await clearAgriAdminBoundaries(view);
+    expect(second.isStale()).toBe(true);
+    await syncAgriAdminBoundaries(view, { regionCode: 1703 });
+    const third = mockSyncRegion.mock.calls[1][0];
+    await setAgriAdminBordersVisible(view, false);
+    expect(third.isStale()).toBe(true);
   });
 
   test("errors are swallowed into level none", async () => {

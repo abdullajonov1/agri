@@ -10,6 +10,7 @@ import {
   filterDistrictFeaturesToViloyat,
   type ViloyatDistrictFilter,
   maxDistrictsForViloyat,
+  pickDistrictFeatures,
   resolveDistrictCode,
   resolveDistrictWhere,
   resolveRegionParentCod,
@@ -182,5 +183,45 @@ describe("client-side viloyat guard", () => {
     expect(maxDistrictsForViloyat([])).toBe(30);
     expect(maxDistrictsForViloyat([1, 2, 3])).toBe(15);
     expect(maxDistrictsForViloyat(new Array(55).fill(1))).toBe(60);
+  });
+});
+
+describe("Toshkent overview keeps every polygon of the viloyat", () => {
+  const toshkent: ViloyatDistrictFilter = {
+    parentCod: 1727,
+    viloyat: "Toshkent",
+    districtNames: ["Bekobod"],
+    // The dashboard lists 15 districts only; the service has 22 polygons.
+    districtCodes: Array.from({ length: 15 }, (_, i) => 1727401 + i),
+  };
+  const polygons = Array.from({ length: 22 }, (_, i) => ({ attributes: { soato: 1727401 + i } }));
+
+  test("keeps all 22 soato 1727401..1727424 polygons, including city ones", () => {
+    expect(filterDistrictFeaturesToViloyat(polygons, toshkent)).toHaveLength(22);
+  });
+
+  test("still drops features of other viloyats", () => {
+    const mixed = [...polygons, { attributes: { soato: 1726401 } }, { attributes: { soato: 1708212 } }];
+    expect(filterDistrictFeaturesToViloyat(mixed, toshkent)).toHaveLength(22);
+  });
+});
+
+describe("pickDistrictFeatures", () => {
+  const features = [
+    { attributes: { soato: 1708212, tuman_nomi: "Quva tumani" } },
+    { attributes: { soato: "1708220", tuman_nomi: "Rishton tumani" } },
+  ];
+
+  test("matches by numeric soato equal to the district code", () => {
+    expect(pickDistrictFeatures(features, { districtCode: "1708220", tuman: "Other" })).toEqual([features[1]]);
+  });
+
+  test("falls back to the name variants when the code matches nothing", () => {
+    expect(pickDistrictFeatures(features, { districtCode: null, tuman: "Quva" })).toEqual([features[0]]);
+    expect(pickDistrictFeatures(features, { districtCode: "1", tuman: "quva tumani" })).toEqual([features[0]]);
+  });
+
+  test("returns nothing when neither code nor name matches", () => {
+    expect(pickDistrictFeatures(features, { districtCode: "9", tuman: "Nowhere" })).toEqual([]);
   });
 });

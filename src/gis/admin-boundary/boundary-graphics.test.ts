@@ -5,20 +5,16 @@ import type EsriMap from "esri/Map";
 import type Layer from "esri/layers/Layer";
 import type { AdminBoundaryView } from "./boundary-modules";
 import {
-  AGRI_DISTRICT_FS_LAYER_ID,
   AGRI_DISTRICT_LABEL_LAYER_ID,
   AGRI_DISTRICT_VIEW_GRAPHIC_TAG,
   addGraphicSafely,
   bringToFront,
-  buildDistrictLabelingInfo,
   buildDistrictOutlineSymbol,
   buildFeatureLabelGraphicProps,
   buildOutlineSymbol,
-  clearDistrictFsBorderLayer,
   clearDistrictLabelFeatureLayer,
   clearDistrictViewGraphics,
   countDistrictViewGraphics,
-  ensureDistrictFsBorderLayer,
   ensureOutlineLayer,
   findLayerById,
   hideLayer,
@@ -103,12 +99,6 @@ describe("symbols", () => {
       outline: { type: "simple-line", color: [255, 255, 255, 0.95], width: 2.2 },
     });
     expect(buildDistrictOutlineSymbol(1).outline).toMatchObject({ width: 1, color: [255, 255, 255, 0.88] });
-  });
-
-  test("labelingInfo quotes the field and strips double quotes", () => {
-    const [info] = buildDistrictLabelingInfo('na"me');
-    expect(info.labelExpressionInfo).toEqual({ expression: '$feature["name"]' });
-    expect(buildDistrictLabelingInfo("  ")[0].labelExpressionInfo).toEqual({ expression: '$feature["label"]' });
   });
 });
 
@@ -296,53 +286,6 @@ describe("map layer helpers", () => {
     clearDistrictLabelFeatureLayer(asMap(map));
     clearDistrictLabelFeatureLayer(null);
     expect(map.layers.length).toBe(0);
-  });
-
-  test("ensureDistrictFsBorderLayer reuses same url, recreates on url change", () => {
-    const map = fakeMap();
-    const first = ensureDistrictFsBorderLayer(asMap(map), FeatureLayerCls, "https://s/0", true) as unknown as Props;
-    expect(first).toMatchObject({ id: AGRI_DISTRICT_FS_LAYER_ID, url: "https://s/0", definitionExpression: "1=0" });
-    const again = ensureDistrictFsBorderLayer(asMap(map), FeatureLayerCls, "https://s/0/", false) as unknown as Props;
-    expect(again).toBe(first);
-    expect(again.visible).toBe(false);
-    const other = ensureDistrictFsBorderLayer(asMap(map), FeatureLayerCls, "https://s/1", true);
-    expect(other).not.toBe(first);
-    expect(map.layers.length).toBe(1);
-  });
-
-  test("ensureDistrictFsBorderLayer reuses a layer whose url had the index stripped into layerId", () => {
-    const existing: Props = { id: AGRI_DISTRICT_FS_LAYER_ID, url: "https://s/FeatureServer", layerId: 0, visible: false };
-    const map = fakeMap([existing]);
-    const again = ensureDistrictFsBorderLayer(asMap(map), FeatureLayerCls, "https://s/FeatureServer/0", true);
-    expect(again).toBe(existing);
-    expect(existing.visible).toBe(true);
-    expect(map.layers.length).toBe(1);
-  });
-
-  test("clearDistrictFsBorderLayer hides before resetting the expression", () => {
-    const order: string[] = [];
-    const layer: Props = { id: AGRI_DISTRICT_FS_LAYER_ID };
-    Object.defineProperty(layer, "visible", { set: () => order.push("visible"), get: () => true });
-    Object.defineProperty(layer, "definitionExpression", { set: () => order.push("where"), get: () => "x" });
-    clearDistrictFsBorderLayer(asMap(fakeMap([layer])));
-    expect(order).toEqual(["visible", "where"]);
-  });
-
-  test("ensureDistrictFsBorderLayer returns null when map.add throws", () => {
-    const map = fakeMap();
-    map.add.mockImplementation(() => {
-      throw new Error("x");
-    });
-    expect(ensureDistrictFsBorderLayer(asMap(map), FeatureLayerCls, "u", true)).toBeNull();
-  });
-
-  test("clearDistrictFsBorderLayer resets and removes", () => {
-    const layer: Props = { id: AGRI_DISTRICT_FS_LAYER_ID, visible: true, definitionExpression: "x" };
-    const map = fakeMap([layer]);
-    clearDistrictFsBorderLayer(asMap(map));
-    expect(layer).toMatchObject({ visible: false, definitionExpression: "1=0" });
-    expect(map.layers.length).toBe(0);
-    expect(() => clearDistrictFsBorderLayer(asMap(fakeMap()))).not.toThrow();
   });
 
   test("ensureOutlineLayer removes legacy feature layers and non-graphics layers with the id", () => {
