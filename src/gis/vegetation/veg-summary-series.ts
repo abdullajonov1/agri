@@ -1,5 +1,5 @@
 import { loadArcGISJSAPIModules } from "jimu-arcgis";
-import { rememberAsync } from "../../data/agri-persistent-cache";
+import { rememberAsync, removeAgriPersistentCache } from "../../data/agri-persistent-cache";
 import { escapeArcGIS, isExactArcGisYmd } from "../../data/agri-sql";
 import { getAccessWhere } from "../../shared/agri-access-config";
 import { AGRI_ESRI_REQUEST_TIMEOUT_MS } from "../../shared/agri-http";
@@ -214,7 +214,6 @@ async function fetchSummaryRows(where: string): Promise<VegetationSeriesRow[]> {
     throw new Error(String(res.data.error.message || "query error"));
   }
   const features: Array<{ attributes?: AgriAttributes }> = res?.data?.features ?? [];
-  if (features.length === 0) throw new Error("no summary rows");
   return mapSummaryRows(features.map((f) => f.attributes ?? {}));
 }
 
@@ -232,8 +231,24 @@ function isMergedScope(params: VegetationRegionalTimeseriesParams): boolean {
   return params.region != null && !params.ndviStatus && buildCropClause(params) === null;
 }
 
+/** Like rememberAsync, but an empty answer stays in memory only (never persisted). */
+function rememberListAsync<T>(opts: {
+  memory: Map<string, Promise<T[]>>;
+  namespace: string;
+  key: string;
+  factory: () => Promise<T[]>;
+}): Promise<T[]> {
+  const result = rememberAsync(opts);
+  result
+    .then((value) => {
+      if (value.length === 0) removeAgriPersistentCache(opts.namespace, opts.key);
+    })
+    .catch(() => undefined);
+  return result;
+}
+
 function loadScopeRows(where: string): Promise<VegetationSeriesRow[]> {
-  return rememberAsync({
+  return rememberListAsync({
     memory: vegetationSummaryScopeCache,
     namespace: "veg-summary-scope",
     key: where,
@@ -257,7 +272,7 @@ async function loadSeriesRows(
   where: string,
 ): Promise<VegetationSeriesRow[]> {
   if (!isMergedScope(params)) {
-    return rememberAsync({
+    return rememberListAsync({
       memory: vegetationSummaryTimeseriesCache,
       namespace: LOG_CACHE_NAMESPACE,
       key: where,
@@ -266,13 +281,11 @@ async function loadSeriesRows(
   }
   const scopeWhere = buildSummaryDatesWhere(params);
   if (scopeWhere === null) throw new Error("scope not applicable");
-  const rows = filterRowsByRange(
+  return filterRowsByRange(
     await loadScopeRows(scopeWhere),
     String(params.startDate),
     String(params.endDate),
   );
-  if (rows.length === 0) throw new Error("no summary rows");
-  return rows;
 }
 
 export async function queryIndexSummaryTimeseries(
@@ -338,7 +351,6 @@ async function fetchSummaryDates(where: string): Promise<string[]> {
     const ymd = formatArcgisDateToYmd(f.attributes?.raster_date);
     if (ymd) dates.add(ymd);
   }
-  if (dates.size === 0) throw new Error("no summary dates");
   return Array.from(dates).sort();
 }
 
@@ -349,7 +361,6 @@ function datesFromScopeRows(rows: VegetationSeriesRow[]): string[] {
     const ymd = formatArcgisDateToYmd(row.date);
     if (ymd) dates.add(ymd);
   }
-  if (dates.size === 0) throw new Error("no summary dates");
   return Array.from(dates).sort();
 }
 
@@ -360,7 +371,7 @@ function loadAvailableDates(
   if (params.region != null) {
     return loadScopeRows(where).then(datesFromScopeRows);
   }
-  return rememberAsync({
+  return rememberListAsync({
     memory: vegetationSummaryDatesCache,
     namespace: "veg-summary-dates",
     key: where,

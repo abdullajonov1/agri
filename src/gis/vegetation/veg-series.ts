@@ -194,7 +194,7 @@ export async function queryVegetationAvailableDates(
         region: params.region,
         district: params.district,
       });
-      if (fromSummary && fromSummary.length) return fromSummary;
+      if (fromSummary) return fromSummary;
       const { layer } = await getAgriVegetationIndicesLayer();
 
       const clauses: string[] = [];
