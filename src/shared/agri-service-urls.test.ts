@@ -76,6 +76,20 @@ describe("agri-service-urls", () => {
     expect(urls.statusCountsYearUrl).toBe("https://sc.test/FeatureServer/0");
   });
 
+  test("provides default URL for processed daily summary", () => {
+    const urls = normalizeAgriServiceUrls(undefined);
+    expect(urls.processedDailyUrl).toBe(
+      "https://sgm.uzspace.uz/server/rest/services/Agriculture/agri_processed_daily/MapServer/0",
+    );
+  });
+
+  test("config override replaces processed daily summary URL", () => {
+    const urls = normalizeAgriServiceUrls({
+      processedDailyUrl: "  https://pd.test/MapServer/0  ",
+    });
+    expect(urls.processedDailyUrl).toBe("https://pd.test/MapServer/0");
+  });
+
   test("blank overrides keep default index daily summary and field status year URLs", () => {
     const urls = normalizeAgriServiceUrls({
       indexDailySummaryUrl: "   ",

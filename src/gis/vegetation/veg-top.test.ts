@@ -174,6 +174,30 @@ describe("queryVegetationRecentDayRegionCounts", () => {
   const isRegionList = (q: FakeQuery): boolean =>
     (q.groupByFieldsForStatistics ?? []).includes("region");
 
+  test("uses the daily summary table and never loads the vegetation layer", async () => {
+    const day = Date.UTC(2024, 8, 13);
+    const esriRequest = jest.fn().mockResolvedValue({
+      data: { features: [{ attributes: { day, region: "1703", field_count: 7 } }] },
+    });
+    mockLoadModules.mockResolvedValue([esriRequest]);
+    const layer = useLayer(() => []);
+    const out = await queryVegetationRecentDayRegionCounts(1);
+    expect(out).toEqual([
+      { date: "2024-09-13", regions: [{ regionCode: "1703", fieldCount: 7 }], totalFields: 7 },
+    ]);
+    expect(esriRequest).toHaveBeenCalledTimes(1);
+    expect(layer.queryFeatures).not.toHaveBeenCalled();
+  });
+
+  test("runs the old path when the summary returns null", async () => {
+    const esriRequest = jest.fn().mockResolvedValue({ data: { features: [] } });
+    mockLoadModules.mockResolvedValue([esriRequest]);
+    const layer = useLayer(() => []);
+    await expect(queryVegetationRecentDayRegionCounts(3)).resolves.toEqual([]);
+    expect(esriRequest).toHaveBeenCalledTimes(1);
+    expect(layer.queryFeatures).toHaveBeenCalled();
+  });
+
   test("returns an empty feed when no processed_at exists", async () => {
     useLayer(() => []);
     await expect(queryVegetationRecentDayRegionCounts(3)).resolves.toEqual([]);
