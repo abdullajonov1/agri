@@ -26,6 +26,8 @@ export interface AgriServiceUrls {
   fieldStatusYearUrl: string;
   /** Pre-aggregated VH totals per year x region_id x district_id x crop_id x status_code (field_count, area_ha) - Vegetatsiya holati bar. */
   statusCountsYearUrl: string;
+  /** Distinct fields with new index values per Tashkent day and region (notification bell); refreshed every 15 min. */
+  processedDailyUrl: string;
 }
 
 export type AgriServiceUrlsConfig = Partial<AgriServiceUrls>;
@@ -57,6 +59,8 @@ const DEFAULT_AGRI_SERVICE_URLS: AgriServiceUrls = {
     "https://sgm.uzspace.uz/server/rest/services/Agriculture/agri_field_status_year/FeatureServer/0",
   statusCountsYearUrl:
     "https://sgm.uzspace.uz/server/rest/services/Agriculture/agri_status_counts_year/FeatureServer/0",
+  processedDailyUrl:
+    "https://sgm.uzspace.uz/server/rest/services/Agriculture/agri_processed_daily/MapServer/0",
 };
 
 let activeUrls: AgriServiceUrls = { ...DEFAULT_AGRI_SERVICE_URLS };

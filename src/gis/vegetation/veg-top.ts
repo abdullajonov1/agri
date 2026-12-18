@@ -3,6 +3,7 @@ import type { AgriQueryableLayer } from "../../types/agri-layer";
 import { queryVegetationAvgNdviByUniqueIdOnce, queryVegetationAvgNdviByUniqueIdPaged } from "./veg-series";
 import { queryVegetationStatusCountsByStatus, listRegionsForProcessedDay, countDistinctUniqueIdsByRegionParallel, countDistinctViaOidCursor, fetchLastProcessedAtCalendarWindow } from "./veg-status";
 import { fetchRecentRegionDayWindow } from "./status/status-calendar";
+import { queryProcessedDailySummary } from "./status/processed-daily-summary";
 import { dateEqualsClause, escapeArcGIS } from "../../data/agri-sql";
 import { rememberAsync } from "../../data/agri-persistent-cache";
 import { asStatisticDefinitions } from "../../shared/agri-plain-object";
@@ -345,6 +346,8 @@ export async function queryVegetationRecentDayRegionCounts(
     key: cacheKey,
     factory: async (): Promise<VegetationRecentDayGroup[]> => {
       agriNotifyLog("query:start", { dayCount: n, cacheKey });
+      const fromSummary = await queryProcessedDailySummary(n);
+      if (fromSummary) return fromSummary;
       const { layer, fields } = await getAgriVegetationIndicesLayer();
       const fieldByLower = new Map(
         (fields || []).map((f) => [String(f).toLowerCase(), String(f)]),
