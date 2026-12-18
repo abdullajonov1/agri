@@ -180,6 +180,44 @@ describe("syncAgriLandLayers", () => {
     expect(r.visible).toBe(true);
   });
 
+  it("asks for the colour fields with the shapes, so no extra attribute queries follow", async () => {
+    const r = reserve() as FakeLayer & { renderer?: unknown; outFields?: string[] | null };
+    r.outFields = ["objectid"];
+    await syncAgriLandLayers(viewOf([r]), "reserve", SCOPE, "", async (layer) => {
+      (layer as unknown as { renderer: unknown }).renderer = {
+        type: "unique-value",
+        valueExpression: 'var t = $feature["turi"]; var c = $feature["crop_id"]; return t;',
+      };
+    });
+    expect(r.outFields).toEqual(["objectid", "turi", "crop_id"]);
+    expect(r.visible).toBe(true);
+  });
+
+  it("asks for the crop colour columns before the colours are built", async () => {
+    const r = reserve() as FakeLayer & { outFields?: string[] | null };
+    r.fields = [...textFields, { name: "turi", type: "string" }, { name: "crop_id", type: "string" }] as __esri.Field[];
+    const seen: unknown[] = [];
+    await syncAgriLandLayers(viewOf([r]), "reserve", SCOPE, "", async (layer) => {
+      seen.push(layer.outFields);
+    });
+    expect(seen).toEqual([["turi", "crop_id"]]);
+  });
+
+  it("keeps all fields when the layer already asks for every field", async () => {
+    const r = reserve() as FakeLayer & { renderer?: unknown; outFields?: string[] | null };
+    r.outFields = ["*"];
+    r.renderer = { type: "unique-value", field: "turi" };
+    await syncAgriLandLayers(viewOf([r]), "reserve", SCOPE);
+    expect(r.outFields).toEqual(["*"]);
+  });
+
+  it("reads a plain renderer field", async () => {
+    const u = unused() as FakeLayer & { renderer?: unknown; outFields?: string[] | null };
+    u.renderer = { type: "unique-value", field: "turi" };
+    await syncAgriLandLayers(viewOf([u]), "unused", SCOPE);
+    expect(u.outFields).toEqual(["turi"]);
+  });
+
   it("still shows the polygons when colouring fails", async () => {
     const u = unused();
     await syncAgriLandLayers(viewOf([u]), "unused", SCOPE, "", async () => {
@@ -353,6 +391,129 @@ describe("syncAgriLandLayers", () => {
     expect(map.add).toHaveBeenCalledTimes(2);
     expect(layers).toHaveLength(1);
     expect(layers[0].visible).toBe(true);
+  });
+});
+
+describe("syncAgriLandLayers waits for the view to stop moving", () => {
+  const originalRaf = globalThis.requestAnimationFrame;
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  };
+
+  interface MovingView {
+    view: __esri.MapView;
+    setStationary: (value: boolean) => void;
+  }
+
+  const movingView = (layers: FakeLayer[], stationary: boolean): MovingView => {
+    const waiters: Array<() => void> = [];
+    const state = { stationary };
+    const view = {
+      map: { allLayers: { toArray: () => layers }, add: jest.fn() },
+      get stationary(): boolean {
+        return state.stationary;
+      },
+    } as unknown as __esri.MapView;
+    mockLoad.mockReset();
+    mockLoad.mockResolvedValue([
+      {
+        whenOnce: (getter: () => boolean): Promise<boolean> =>
+          new Promise<boolean>((resolve) => {
+            waiters.push(() => {
+              if (getter()) resolve(true);
+            });
+          }),
+      },
+    ]);
+    return {
+      view,
+      setStationary: (value: boolean): void => {
+        state.stationary = value;
+        waiters.forEach((check) => check());
+      },
+    };
+  };
+
+  const reserveLayer = (): FakeLayer =>
+    fakeLayer({ url: "https://x/Agriculture/Agri_reserve_land/FeatureServer/1" });
+
+  beforeEach(() => {
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback): number => {
+      cb(0);
+      return 0;
+    }) as typeof requestAnimationFrame;
+  });
+
+  afterEach(() => {
+    globalThis.requestAnimationFrame = originalRaf;
+    jest.useRealTimers();
+  });
+
+  it("hides the layer before the filter changes and before colouring runs", async () => {
+    const r = { ...reserveLayer(), visible: true };
+    const seenAtFilter: boolean[] = [];
+    let expression = "";
+    Object.defineProperty(r, "definitionExpression", {
+      get: () => expression,
+      set: (value: string) => {
+        seenAtFilter.push(r.visible);
+        expression = value;
+      },
+    });
+    const seenAtColour: boolean[] = [];
+    const { view } = movingView([r], true);
+    await syncAgriLandLayers(view, "reserve", SCOPE, "", async (layer) => {
+      seenAtColour.push(layer.visible);
+    });
+    expect(seenAtFilter).toEqual([false]);
+    expect(seenAtColour).toEqual([false]);
+    expect(r.visible).toBe(true);
+  });
+
+  it("shows the layer only once the view is stationary", async () => {
+    const r = reserveLayer();
+    const { view, setStationary } = movingView([r], false);
+    const pending = syncAgriLandLayers(view, "reserve", SCOPE);
+    await flush();
+    expect(r.visible).toBe(false);
+    setStationary(true);
+    await expect(pending).resolves.toBe(r);
+    expect(r.visible).toBe(true);
+  });
+
+  it("shows the layer after the 3 s cap even if the view never stops", async () => {
+    jest.useFakeTimers();
+    const r = reserveLayer();
+    const { view } = movingView([r], false);
+    const pending = syncAgriLandLayers(view, "reserve", SCOPE);
+    await jest.advanceTimersByTimeAsync(2900);
+    expect(r.visible).toBe(false);
+    await jest.advanceTimersByTimeAsync(200);
+    await expect(pending).resolves.toBe(r);
+    expect(r.visible).toBe(true);
+  });
+
+  it("a newer sync during the wait wins and the old one shows nothing", async () => {
+    const r = reserveLayer();
+    const u = fakeLayer({ title: "Agri unused land" });
+    const { view, setStationary } = movingView([r, u], false);
+    const first = syncAgriLandLayers(view, "reserve", SCOPE);
+    await flush();
+    const second = syncAgriLandLayers(view, "unused", SCOPE);
+    await flush();
+    setStationary(true);
+    await expect(first).resolves.toBeNull();
+    await expect(second).resolves.toBe(u);
+    expect(r.visible).toBe(false);
+    expect(u.visible).toBe(true);
+  });
+
+  it("a view without `stationary` shows right after colouring", async () => {
+    const r = reserveLayer();
+    mockLoad.mockReset();
+    await syncAgriLandLayers(viewOf([r]), "reserve", SCOPE, "", async () => undefined);
+    expect(r.visible).toBe(true);
+    expect(mockLoad).not.toHaveBeenCalled();
   });
 });
 
