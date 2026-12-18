@@ -241,7 +241,92 @@ export function holdInactiveLandLayersHidden(
   return () => { handle?.remove(); };
 }
 
+/** `$feature["name"]` or `$feature.name` inside an Arcade expression. */
+const ARCADE_FIELD_RE = /\$feature\[\s*"([^"]+)"\s*\]|\$feature\.([A-Za-z_]\w*)/g;
+
+interface RendererFieldsLike {
+  field?: unknown;
+  field2?: unknown;
+  field3?: unknown;
+  valueExpression?: unknown;
+}
+
+/** Field names the renderer reads (plain fields and Arcade `$feature` references). */
+export function rendererFieldNames(renderer: unknown): string[] {
+  const r = (renderer ?? {}) as RendererFieldsLike;
+  const names = [r.field, r.field2, r.field3].filter(
+    (name): name is string => typeof name === "string" && name !== "",
+  );
+  const expression = typeof r.valueExpression === "string" ? r.valueExpression : "";
+  for (const match of expression.matchAll(ARCADE_FIELD_RE)) names.push(match[1] || match[2]);
+  return Array.from(new Set(names));
+}
+
+/** Add fields to what the layer's tiles ask for (a layer asking for every field is left alone). */
+function addOutFields(layer: __esri.FeatureLayer, names: string[]): void {
+  const current = Array.isArray(layer.outFields) ? layer.outFields : [];
+  if (current.includes("*")) return;
+  const merged = Array.from(new Set([...current, ...names]));
+  if (merged.length !== current.length) layer.outFields = merged;
+}
+
+/** Columns the crop colours read on both land layers (agri-land-crop-renderer). */
+const LAND_COLOUR_FIELDS = ["turi", "crop_id"];
+
+/**
+ * Set the colour columns BEFORE the renderer changes: a field list set just
+ * before the layer appears is applied too late, and the first tiles are then
+ * fetched without it and patched with extra attribute queries (seen live).
+ */
+function requestLandColourFields(layer: __esri.FeatureLayer): void {
+  const names = (layer.fields || [])
+    .map((f) => String(f?.name || ""))
+    .filter((name) => LAND_COLOUR_FIELDS.includes(name.toLowerCase()));
+  if (!names.length) return;
+  addOutFields(layer, names);
+}
+
+/**
+ * Ask for the colour fields together with the shapes. Without this the map
+ * draws the shapes first and then sends one more query per tile for the
+ * renderer's fields (seen live: 2-3 extra queries per switch-on).
+ */
+function requestRendererFields(layer: __esri.FeatureLayer): void {
+  const needed = rendererFieldNames(layer.renderer);
+  if (!needed.length) return;
+  addOutFields(layer, needed);
+}
+
 let latestSync = 0;
+
+/** The polygons always appear, even if the view never reports it stopped. */
+const LAND_SHOW_MAX_WAIT_MS = 3000;
+
+/**
+ * Wait for a zoom started by the same selection to finish, so tiles are
+ * fetched once at the final zoom. Views without `stationary` do not wait.
+ */
+async function waitUntilViewStops(view: __esri.MapView): Promise<void> {
+  if (!("stationary" in view)) return;
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => { resolve(); });
+  });
+  if (view.stationary) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cap = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, LAND_SHOW_MAX_WAIT_MS);
+  });
+  try {
+    const [reactiveUtils] = (await loadArcGISJSAPIModules(["esri/core/reactiveUtils"])) as [
+      typeof __esri.reactiveUtils,
+    ];
+    await Promise.race([reactiveUtils.whenOnce(() => view.stationary), cap]);
+  } catch {
+    /* waiting is an optimisation — show the polygons anyway */
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Show only `active`, filtered to `scope`; the other land layer is hidden.
@@ -293,6 +378,9 @@ export async function syncAgriLandLayers(
     throw error;
   }
   if (sync !== latestSync) return null;
+  // A hidden layer fetches no tiles while the filter and colours change.
+  layer.visible = false;
+  requestLandColourFields(layer);
   const where = buildLandLayerWhere(layer, scope);
   const crop = active === "reserve" ? reserveCropWhere.trim() : "";
   layer.definitionExpression = !where ? "1=0" : crop ? `(${where}) AND (${crop})` : where;
@@ -305,6 +393,9 @@ export async function syncAgriLandLayers(
     }
     if (isStale()) return null;
   }
+  requestRendererFields(layer);
+  await waitUntilViewStops(view);
+  if (sync !== latestSync) return null;
   layer.visible = true;
   return where ? layer : null;
 }
