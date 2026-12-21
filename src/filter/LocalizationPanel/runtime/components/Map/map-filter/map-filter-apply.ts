@@ -8,6 +8,7 @@ import { zoomGoToDurationMsForReason, isDistrictZoomPath, districtAdminExpandFac
 import { collectShownRegionYearQueryTargets, readQueryableDefinitionExpression, unionMapExtents, unionShownRegionYearFullExtents, canQuerySpatialFeatureExtent, readSpatialFeatureExtentWhere, appendSpatialFeatureExtent } from "../../../../../localization/map-shown-extent";
 import { getDetachedQueryLayerFor, isMapImageOwnedLayer, safeLoadMapLayer } from "../../../../../../gis/feature-layer-data";
 import { claimRegionYearZoomHold, releaseRegionYearZoomHold } from "../region-year-layers";
+import { beginAgriSelectionZoom } from "../../../../../../gis/agri-map-zoom-signal";
 import { arcgisEaseInOut, errorMessage, errorName } from "../../../../../../shared/agri-plain-object";
 
 /** View animation members read before goTo (MapView exposes them). */
@@ -47,13 +48,18 @@ export const applyMapFiltersOptimized = async (
   zoomRequest: MapZoomRequest = { mode: "none", reason: "other" },
   isApplyCurrent?: () => boolean,
 ): Promise<void> => {
-  if (!host._isMounted || host.state.connectionStatus !== "connected") return;
-  const requestId = host._zoomRequestId + 1;
-  claimRegionYearZoomHold(host, requestId, willZoomAfterApply(host, zoomRequest));
+  const endSelectionZoom = beginAgriSelectionZoom();
   try {
-    await runApplyMapFilters(host, zoomRequest, isApplyCurrent);
+    if (!host._isMounted || host.state.connectionStatus !== "connected") return;
+    const requestId = host._zoomRequestId + 1;
+    claimRegionYearZoomHold(host, requestId, willZoomAfterApply(host, zoomRequest));
+    try {
+      await runApplyMapFilters(host, zoomRequest, isApplyCurrent);
+    } finally {
+      releaseRegionYearZoomHold(host, requestId);
+    }
   } finally {
-    releaseRegionYearZoomHold(host, requestId);
+    endSelectionZoom();
   }
 };
 

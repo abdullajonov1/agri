@@ -12,6 +12,7 @@
   "src/gis/feature-layer/lookup/lookup-query.ts": 5,
   "src/gis/field-feature-cache.ts": 1,
   "src/gis/vegetation/status/field-status-summary.ts": 2,
+  "src/gis/agri-land-snapshot.ts": 1,
   "src/gis/vegetation/status/processed-daily-summary.ts": 1,
   "src/gis/vegetation/status/status-counts-summary.ts": 1,
   "src/gis/vegetation/veg-base.ts": 2,

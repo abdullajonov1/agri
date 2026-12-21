@@ -18,6 +18,14 @@ import { getAgriUnusedLandUrl } from "./agri-unused-land-data-source";
 import type { AgriLandOverlay } from "../store/agri-land-overlay-store";
 import { collectRegionYearLeafLayers } from "./feature-layer/lookup/lookup-region-year";
 import type { AgriMapLike } from "./agri-layer-types";
+import { whenAgriSelectionZoomSettled } from "./agri-map-zoom-signal";
+import { agroV5Log } from "./agri-debug-log";
+import { isAgriCacheOn } from "../shared/agri-cache-switch";
+import {
+  LAND_SNAPSHOT_ID_PREFIX,
+  createLandSnapshotLayer,
+  queryLandSnapshot,
+} from "./agri-land-snapshot";
 
 export interface AgriLandScope {
   yil: string;
@@ -149,10 +157,52 @@ const LAND_LAYERS: Record<AgriLandOverlay, { service: string; title: string; get
 
 const LAND_OVERLAYS = Object.keys(LAND_LAYERS) as AgriLandOverlay[];
 
+function isSnapshotLayer(layer: unknown): boolean {
+  return String((layer as { id?: unknown } | null)?.id ?? "").startsWith(LAND_SNAPSHOT_ID_PREFIX);
+}
+
+function findSnapshotLayer(map: __esri.Map, overlay: AgriLandOverlay): __esri.FeatureLayer | null {
+  const id = `${LAND_SNAPSHOT_ID_PREFIX}${overlay}`;
+  const layers = (map.allLayers?.toArray?.() || []) as __esri.FeatureLayer[];
+  return layers.find((layer) => layer?.id === id) || null;
+}
+
+function hideSnapshotLayers(map: __esri.Map, except: AgriLandOverlay | null): void {
+  for (const overlay of LAND_OVERLAYS) {
+    if (overlay === except) continue;
+    const snap = findSnapshotLayer(map, overlay);
+    if (snap && snap.visible) snap.visible = false;
+  }
+}
+
+interface LayerCollection {
+  add: (layer: unknown, index?: number) => void;
+  remove: (layer: unknown) => void;
+  indexOf: (layer: unknown) => number;
+}
+
+/** Collection holding the server layer: its group's layers, else the map's. */
+function landLayerCollection(map: __esri.Map, serverLayer: __esri.FeatureLayer): LayerCollection | null {
+  const parent = (serverLayer as unknown as { parent?: { layers?: LayerCollection } }).parent;
+  const own = parent?.layers;
+  if (own && own.indexOf(serverLayer) >= 0) return own;
+  return (map.layers as unknown as LayerCollection | undefined) ?? null;
+}
+
+function removeSnapshotLayer(map: __esri.Map, snap: __esri.FeatureLayer | null): void {
+  if (!snap) return;
+  const parent = (snap as unknown as { parent?: { layers?: LayerCollection } }).parent;
+  const owner = parent?.layers?.indexOf(snap) !== undefined && parent.layers.indexOf(snap) >= 0
+    ? parent.layers
+    : (map.layers as unknown as LayerCollection | undefined);
+  owner?.remove(snap);
+}
+
 function findMapLandLayer(map: __esri.Map, overlay: AgriLandOverlay): __esri.FeatureLayer | null {
   const { service, title } = LAND_LAYERS[overlay];
   const layers = (map.allLayers?.toArray?.() || []) as __esri.FeatureLayer[];
   const hit = layers.find((layer) => {
+    if (isSnapshotLayer(layer)) return false;
     if (String(layer?.type || "").toLowerCase() !== "feature") return false;
     return (
       String(layer.url || "").toLowerCase().includes(service) ||
@@ -219,6 +269,7 @@ function hideInactiveLandLayers(map: __esri.Map, active: AgriLandOverlay | null)
     const layer = findMapLandLayer(map, overlay);
     if (layer && layer.visible) layer.visible = false;
   }
+  hideSnapshotLayers(map, active);
 }
 
 /**
@@ -308,6 +359,7 @@ const LAND_SHOW_MAX_WAIT_MS = 3000;
  */
 async function waitUntilViewStops(view: __esri.MapView): Promise<void> {
   if (!("stationary" in view)) return;
+  await whenAgriSelectionZoomSettled();
   await new Promise<void>((resolve) => {
     requestAnimationFrame(() => { resolve(); });
   });
@@ -367,6 +419,8 @@ export async function syncAgriLandLayers(
   if (isRepublicLandScope(scope)) {
     const layer = findMapLandLayer(map, active);
     if (layer) layer.visible = false;
+    const snap = findSnapshotLayer(map, active);
+    if (snap) snap.visible = false;
     return null;
   }
 
@@ -394,8 +448,58 @@ export async function syncAgriLandLayers(
     if (isStale()) return null;
   }
   requestRendererFields(layer);
+  const effectiveWhere = layer.definitionExpression;
+  if (where) {
+    const snapshot = await showSnapshot(view, active, layer, effectiveWhere, () => sync !== latestSync);
+    if (snapshot) return snapshot;
+    if (sync !== latestSync) return null;
+  }
+  const stale = findSnapshotLayer(map, active);
+  if (stale) stale.visible = false;
   await waitUntilViewStops(view);
   if (sync !== latestSync) return null;
   layer.visible = true;
   return where ? layer : null;
+}
+
+const snapshotKeys = new WeakMap<__esri.FeatureLayer, string>();
+
+function snapshotKey(serverLayer: __esri.FeatureLayer, where: string): string {
+  const renderer = serverLayer.renderer as unknown as { toJSON?: () => unknown } | null;
+  return JSON.stringify([where, renderer?.toJSON?.() ?? null]);
+}
+
+/** Draw the selection from one query; null keeps the tiled server layer. */
+async function showSnapshot(
+  view: __esri.MapView,
+  overlay: AgriLandOverlay,
+  serverLayer: __esri.FeatureLayer,
+  where: string,
+  isStale: () => boolean,
+): Promise<__esri.FeatureLayer | null> {
+  const map = view.map as __esri.Map;
+  const key = snapshotKey(serverLayer, where);
+  const existing = findSnapshotLayer(map, overlay);
+  if (existing && isAgriCacheOn() && snapshotKeys.get(existing) === key) {
+    existing.visible = true;
+    return existing;
+  }
+  const result = await queryLandSnapshot(serverLayer, where, view.spatialReference);
+  if (isStale() || !result) return null;
+  let snap: __esri.FeatureLayer;
+  try {
+    snap = await createLandSnapshotLayer(serverLayer, overlay, result.features);
+  } catch (error: unknown) {
+    // No client-side copy: keep the tiled server layer instead of failing the sync.
+    agroV5Log("land-layers:snapshot-fallback", { overlay, reason: error instanceof Error ? error.message : "layer build failed" }, "map");
+    return null;
+  }
+  if (isStale()) return null;
+  const collection = landLayerCollection(map, serverLayer);
+  if (!collection) return null;
+  removeSnapshotLayer(map, findSnapshotLayer(map, overlay));
+  snapshotKeys.set(snap, key);
+  collection.add(snap, collection.indexOf(serverLayer) + 1);
+  snap.visible = true;
+  return snap;
 }
