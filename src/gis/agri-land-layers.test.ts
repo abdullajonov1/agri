@@ -980,6 +980,17 @@ describe("syncAgriLandLayers server image", () => {
     expect(beforeShow).not.toHaveBeenCalled();
   });
 
+  it("passes the red unused-land colours to the unused image layer", async () => {
+    // Live: the unused picture used the service's own faint drawing (no colours asked for).
+    const unusedServer = fakeLayer({ url: "https://x/Agri_unused_land/FeatureServer/2", title: "agri unused land", visible: true });
+    const renderer = { type: "simple" };
+    mockImageRenderer.mockResolvedValue(renderer);
+    mockShowImage.mockResolvedValue(imageLayer("unused"));
+    await syncAgriLandLayers(viewWith([unusedServer]), "unused", SCOPE, "", jest.fn(async () => true));
+    expect(mockImageRenderer).toHaveBeenCalledWith(unusedServer, "unused", SCOPE, expect.any(Function));
+    expect(mockShowImage).toHaveBeenCalledWith(expect.objectContaining({ overlay: "unused", renderer }));
+  });
+
   it("keeps the service's own drawing when no colouring is asked for", async () => {
     mockShowImage.mockResolvedValue(imageLayer("reserve"));
     await syncAgriLandLayers(viewWith([reserveServer()]), "reserve", SCOPE);
