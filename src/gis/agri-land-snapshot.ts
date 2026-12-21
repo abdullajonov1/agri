@@ -50,7 +50,9 @@ function fetchPage(
       maxAllowableOffset: LAND_SNAPSHOT_OFFSET,
       resultType: "standard",
       orderByFields: [`${idField} ASC`],
-      resultOffset: index * cap,
+      // JS API Query names the page offset `start` (sent as resultOffset); an
+      // unknown `resultOffset` key is dropped silently (seen live: every page = page 1).
+      start: index * cap,
       num: cap,
     } as unknown as __esri.Query)
     .then((result) => ({
@@ -88,11 +90,24 @@ async function fetchAllPages(
   const pages = await Promise.all(
     Array.from({ length: firstCount }, (_, i) => fetchPage(layer, where, sr, cap, i)),
   );
+  assertPagesAdvance(pages, layer.objectIdField || DEFAULT_OBJECT_ID_FIELD);
   while (pages[pages.length - 1].exceeded) {
     if (pages.length * cap >= LAND_SNAPSHOT_MAX) return null;
     pages.push(await fetchPage(layer, where, sr, cap, pages.length));
+    assertPagesAdvance(pages, layer.objectIdField || DEFAULT_OBJECT_ID_FIELD);
   }
   return pages;
+}
+
+/** A later page repeating page 1 means the offset was ignored: stop, do not loop. */
+function assertPagesAdvance(pages: readonly SnapshotPage[], idField: string): void {
+  const firstId = pages[0]?.features[0]?.attributes?.[idField];
+  if (firstId === undefined || firstId === null) return;
+  for (let i = 1; i < pages.length; i += 1) {
+    if (pages[i].features[0]?.attributes?.[idField] === firstId) {
+      throw new Error("paging offset ignored by the server");
+    }
+  }
 }
 
 /**
