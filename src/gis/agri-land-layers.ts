@@ -6,7 +6,7 @@
 import { loadArcGISJSAPIModules } from "jimu-arcgis";
 import { React } from "jimu-core";
 import { bindMasterFilter } from "../data/agri-filter-bus";
-import { getLandShapeCount } from "../data/agri-land-facts";
+import { getLandScope, getLandShapeCount } from "../data/agri-land-facts";
 import { buildTumanEqualsSql, eqAposSmart, normalizeApos } from "../data/agri-sql";
 import { buildYearLikeClause, joinAndClauses } from "../controller/agri-where-builder";
 import { panelEventDetail } from "../panels/panel-filter-detail";
@@ -84,24 +84,54 @@ function landTumanClause(layer: LandLayerFields, tuman: string): string {
   return field ? buildTumanEqualsSql(field.name, tuman) || NO_TUMAN_MATCH : NO_TUMAN_MATCH;
 }
 
-/** WHERE for one land layer, or "" when the scope has no usable year yet. */
-export function buildLandLayerWhere(layer: LandLayerFields, scope: AgriLandScope): string {
-  const yearField = landField(layer, "yil", "year");
-  const yearClause = yearField && scope.yil ? landYearClause(yearField, scope.yil) : "";
-  if (!yearClause) return "";
+/** Region / district codes of the selection (names in the data differ by spelling). */
+export interface AgriLandCodes {
+  region: number | null;
+  district: number | null;
+}
 
-  const clauses = [yearClause];
+/** `field = code` for a code column, quoted when the column is text; null without the column. */
+function landCodeClause(layer: LandLayerFields, name: string, code: number | null | undefined): string | null {
+  if (typeof code !== "number" || !Number.isFinite(code)) return null;
+  const field = landField(layer, name);
+  if (!field) return null;
+  return NUMERIC_FIELD_TYPES.has(String(field.type || "").toLowerCase())
+    ? `${field.name} = ${code}`
+    : `${field.name} = '${code}'`;
+}
+
+function landGeographyClauses(
+  layer: LandLayerFields,
+  scope: AgriLandScope,
+  codes?: AgriLandCodes,
+): string[] {
+  const clauses: string[] = [];
   const viloyat = scope.lockedViloyat || scope.viloyat;
+  const regionClause = landCodeClause(layer, "region", codes?.region);
   const viloyatField = landField(layer, "viloyat");
-  if (viloyat && viloyatField) {
+  if (regionClause) clauses.push(regionClause);
+  else if (viloyat && viloyatField) {
     const clause = eqAposSmart(viloyatField.name, viloyat);
     if (clause) clauses.push(clause);
   }
   if (scope.tuman) {
-    const clause = landTumanClause(layer, scope.tuman);
+    const clause = landCodeClause(layer, "district", codes?.district) ?? landTumanClause(layer, scope.tuman);
     if (clause) clauses.push(clause);
   }
-  const base = joinAndClauses(clauses, "1=1");
+  return clauses;
+}
+
+/** WHERE for one land layer, or "" when the scope has no usable year yet. */
+export function buildLandLayerWhere(
+  layer: LandLayerFields,
+  scope: AgriLandScope,
+  codes?: AgriLandCodes,
+): string {
+  const yearField = landField(layer, "yil", "year");
+  const yearClause = yearField && scope.yil ? landYearClause(yearField, scope.yil) : "";
+  if (!yearClause) return "";
+
+  const base = joinAndClauses([yearClause, ...landGeographyClauses(layer, scope, codes)], "1=1");
   // Access `region = 1727` must not AND onto reserve/unused layers that only
   // have `viloyat` — UI lock already scopes those users.
   const geographyLocked = Boolean(String(scope.lockedViloyat || "").trim());
@@ -381,6 +411,22 @@ async function waitUntilViewStops(view: __esri.MapView): Promise<void> {
   }
 }
 
+/** Codes from the shared, cached facts (same lookup as the panels); null = use names. */
+async function resolveLandCodes(scope: AgriLandScope): Promise<AgriLandCodes | undefined> {
+  try {
+    const land = await getLandScope({
+      yil: scope.yil,
+      viloyat: scope.viloyat,
+      tuman: scope.tuman,
+      lockedViloyat: scope.lockedViloyat,
+    });
+    return land ? { region: land.region, district: land.district } : undefined;
+  } catch (error: unknown) {
+    agroV5Log("land-layers:codes-unknown", { reason: error instanceof Error ? error.message : "codes failed" }, "map");
+    return undefined;
+  }
+}
+
 /**
  * Show only `active`, filtered to `scope`; the other land layer is hidden.
  * Resolves to the layer now on the map, or null (nothing shown / superseded).
@@ -432,11 +478,12 @@ export async function syncAgriLandLayers(
     await forgetAddedLandLayer(map, active, layer);
     throw error;
   }
+  const codes = await resolveLandCodes(scope);
   if (sync !== latestSync) return null;
   // A hidden layer fetches no tiles while the filter and colours change.
   layer.visible = false;
   requestLandColourFields(layer);
-  const where = buildLandLayerWhere(layer, scope);
+  const where = buildLandLayerWhere(layer, scope, codes);
   const crop = active === "reserve" ? reserveCropWhere.trim() : "";
   // Not assigned yet: a tiled layer must not refetch for a filter it may never show.
   const effectiveWhere = !where ? "1=0" : crop ? `(${where}) AND (${crop})` : where;
