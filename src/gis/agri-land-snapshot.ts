@@ -9,8 +9,9 @@ import { agroV5Log } from "./agri-debug-log";
 /** Geometry generalisation in map units (about 1 m). */
 export const LAND_SNAPSHOT_OFFSET = 1;
 /** Largest selection drawn from a snapshot; bigger ones keep the tiled layer. */
-export const LAND_SNAPSHOT_MAX = 20000;
+export const LAND_SNAPSHOT_MAX = 30000;
 const DEFAULT_SERVER_MAX = 2000;
+const DEFAULT_OBJECT_ID_FIELD = "objectid";
 const NO_MATCH_WHERE = "1=0";
 
 export const LAND_SNAPSHOT_ID_PREFIX = "agri-land-snapshot-";
@@ -27,33 +28,99 @@ function recordCap(layer: __esri.FeatureLayer): number {
   return Math.min(LAND_SNAPSHOT_MAX, server);
 }
 
-/** Exactly one query; anything but "ok" keeps the tiled server layer. */
-export async function queryLandSnapshot(
-  serverLayer: __esri.FeatureLayer,
+interface SnapshotPage {
+  features: __esri.Graphic[];
+  exceeded: boolean;
+}
+
+function fetchPage(
+  layer: __esri.FeatureLayer,
   where: string,
   outSpatialReference: __esri.SpatialReference,
-): Promise<LandSnapshotResult> {
-  if (!where || where === NO_MATCH_WHERE) return { kind: "failed" };
-  const started = Date.now();
-  try {
-    const result = await serverLayer.queryFeatures({
+  cap: number,
+  index: number,
+): Promise<SnapshotPage> {
+  const idField = layer.objectIdField || DEFAULT_OBJECT_ID_FIELD;
+  return layer
+    .queryFeatures({
       where,
       outFields: ["*"],
       returnGeometry: true,
       outSpatialReference,
       maxAllowableOffset: LAND_SNAPSHOT_OFFSET,
       resultType: "standard",
-      num: recordCap(serverLayer),
-    } as unknown as __esri.Query);
-    if (result.exceededTransferLimit) {
-      agroV5Log("land-layers:snapshot-fallback", { reason: "exceededTransferLimit" });
+      orderByFields: [`${idField} ASC`],
+      resultOffset: index * cap,
+      num: cap,
+    } as unknown as __esri.Query)
+    .then((result) => ({
+      features: result.features,
+      exceeded: Boolean(result.exceededTransferLimit),
+    }));
+}
+
+function dropDuplicates(features: __esri.Graphic[], idField: string): __esri.Graphic[] {
+  const seen = new Set<unknown>();
+  return features.filter((feature) => {
+    const id = feature?.attributes?.[idField];
+    if (id === undefined || id === null) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+/**
+ * Pages of `cap` shapes. With a known count all pages go out together; without
+ * one (or when the data grew) the next page is asked for only while the last
+ * one reported more. Returns null when the selection exceeds LAND_SNAPSHOT_MAX.
+ */
+async function fetchAllPages(
+  layer: __esri.FeatureLayer,
+  where: string,
+  sr: __esri.SpatialReference,
+  expectedCount: number | undefined,
+): Promise<SnapshotPage[] | null> {
+  const cap = recordCap(layer);
+  const known = expectedCount !== undefined && expectedCount > 0;
+  if (known && expectedCount > LAND_SNAPSHOT_MAX) return null;
+  const firstCount = known ? Math.ceil(expectedCount / cap) : 1;
+  const pages = await Promise.all(
+    Array.from({ length: firstCount }, (_, i) => fetchPage(layer, where, sr, cap, i)),
+  );
+  while (pages[pages.length - 1].exceeded) {
+    if (pages.length * cap >= LAND_SNAPSHOT_MAX) return null;
+    pages.push(await fetchPage(layer, where, sr, cap, pages.length));
+  }
+  return pages;
+}
+
+/**
+ * Pages of the selection; anything but "ok" keeps the tiled server layer. A
+ * failing page fails the whole snapshot (no partial drawing).
+ */
+export async function queryLandSnapshot(
+  serverLayer: __esri.FeatureLayer,
+  where: string,
+  outSpatialReference: __esri.SpatialReference,
+  expectedCount?: number,
+): Promise<LandSnapshotResult> {
+  if (!where || where === NO_MATCH_WHERE) return { kind: "failed" };
+  const started = Date.now();
+  try {
+    const pages = await fetchAllPages(serverLayer, where, outSpatialReference, expectedCount);
+    const all = pages ? pages.flatMap((page) => page.features) : [];
+    if (!pages || all.length > LAND_SNAPSHOT_MAX) {
+      agroV5Log("land-layers:snapshot-fallback", { reason: "too-large" });
       return { kind: "too-large" };
     }
+    const features = dropDuplicates(all, serverLayer.objectIdField || DEFAULT_OBJECT_ID_FIELD);
     agroV5Log("land-layers:snapshot", {
-      count: result.features.length,
+      count: features.length,
+      pages: pages.length,
       ms: Date.now() - started,
     });
-    return { kind: "ok", features: result.features };
+    return { kind: "ok", features };
   } catch (error: unknown) {
     agroV5Log("land-layers:snapshot-fallback", {
       reason: error instanceof Error ? error.message : "query failed",

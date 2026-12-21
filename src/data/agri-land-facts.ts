@@ -28,6 +28,8 @@ export type LandFactRow = {
   turi: string;
   cropId: string;
   ha: number;
+  /** Number of polygons in this group. */
+  n: number;
 };
 
 /** ArcGIS returns at most this many rows per query; reaching it means truncation. */
@@ -43,6 +45,7 @@ const NUMERIC_FIELD_TYPES = new Set([
 ]);
 const OUT_STATISTICS = [
   { statisticType: "sum", onStatisticField: "maydon", outStatisticFieldName: "ha" },
+  { statisticType: "count", onStatisticField: "objectid", outStatisticFieldName: "n" },
 ] as const;
 const GROUP_BY: Record<LandKind, string[]> = {
   reserve: ["region", "district", "tuman", "turi", "crop_id"],
@@ -90,6 +93,7 @@ function toLandRow(attrs: Record<string, unknown>): LandFactRow {
     turi: String(readAttr(attrs, "turi") ?? ""),
     cropId: String(readAttr(attrs, "crop_id") ?? ""),
     ha: readNum(attrs, "ha"),
+    n: readNum(attrs, "n"),
   };
 }
 
@@ -197,4 +201,35 @@ export function selectLandCropRows(
   return Array.from(totals.values())
     .filter((r) => r.ha > 0)
     .sort((a, b) => b.ha - a.ha);
+}
+
+/** Polygon count in scope (codes), from the facts; null when nothing matches. */
+export function selectLandShapeCount(
+  rows: readonly LandFactRow[],
+  opts: LandSelection,
+): number | null {
+  let count = 0;
+  let matched = false;
+  for (const r of rows) {
+    if (!inScope(r, opts)) continue;
+    count += r.n;
+    matched = true;
+  }
+  return matched ? count : null;
+}
+
+/**
+ * Number of land polygons for a viloyat (name or code) and optional tuman,
+ * taken from the cached facts. Null when unknown; never adds a request when
+ * the facts for the year are loaded or loading.
+ */
+export async function getLandShapeCount(
+  kind: LandKind,
+  filter: TableFactsFilter,
+): Promise<number | null> {
+  const scope = await getLandScope(filter);
+  if (!scope) return null;
+  const rows = await getLandFacts(kind, scope.year);
+  if (!rows) return null;
+  return selectLandShapeCount(rows, { region: scope.region, district: scope.district });
 }

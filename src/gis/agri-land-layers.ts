@@ -6,6 +6,7 @@
 import { loadArcGISJSAPIModules } from "jimu-arcgis";
 import { React } from "jimu-core";
 import { bindMasterFilter } from "../data/agri-filter-bus";
+import { getLandShapeCount } from "../data/agri-land-facts";
 import { buildTumanEqualsSql, eqAposSmart, normalizeApos } from "../data/agri-sql";
 import { buildYearLikeClause, joinAndClauses } from "../controller/agri-where-builder";
 import { panelEventDetail } from "../panels/panel-filter-detail";
@@ -450,7 +451,10 @@ export async function syncAgriLandLayers(
   }
   requestRendererFields(layer);
   if (where) {
-    const snapshot = await showSnapshot(view, active, layer, effectiveWhere, () => sync !== latestSync);
+    const snapshot = await showSnapshot(
+      view, active, layer, effectiveWhere, () => sync !== latestSync,
+      crop ? null : scope,
+    );
     if (snapshot) return snapshot;
     if (sync !== latestSync) return null;
   }
@@ -485,13 +489,34 @@ function snapshotKey(serverLayer: __esri.FeatureLayer, where: string): string {
   return JSON.stringify([where, renderer?.toJSON?.() ?? null]);
 }
 
-/** Draw the selection from one query; null keeps the tiled server layer. */
+/** Shapes in the selection from the cached facts; undefined when unknown. */
+async function expectedShapeCount(
+  overlay: AgriLandOverlay,
+  scope: AgriLandScope,
+): Promise<number | undefined> {
+  try {
+    const count = await getLandShapeCount(overlay, {
+      yil: scope.yil,
+      viloyat: scope.viloyat,
+      tuman: scope.tuman,
+      lockedViloyat: scope.lockedViloyat,
+    });
+    return count ?? undefined;
+  } catch (error: unknown) {
+    agroV5Log("land-layers:count-unknown", { overlay, reason: error instanceof Error ? error.message : "count failed" }, "map");
+    return undefined;
+  }
+}
+
+/** Draw the selection from paged queries; null keeps the tiled server layer. */
 async function showSnapshot(
   view: __esri.MapView,
   overlay: AgriLandOverlay,
   serverLayer: __esri.FeatureLayer,
   where: string,
   isStale: () => boolean,
+  /** Scope for the shape count; null when a crop filter narrows the selection. */
+  countScope: AgriLandScope | null,
 ): Promise<__esri.FeatureLayer | null> {
   const map = view.map as __esri.Map;
   const key = snapshotKey(serverLayer, where);
@@ -510,7 +535,8 @@ async function showSnapshot(
     agroV5Log("land-layers:snapshot-fallback", { overlay, reason: error instanceof Error ? error.message : "query layer failed" }, "map");
     return null;
   }
-  const result = await queryLandSnapshot(queryLayer, where, view.spatialReference);
+  const expected = countScope ? await expectedShapeCount(overlay, countScope) : undefined;
+  const result = await queryLandSnapshot(queryLayer, where, view.spatialReference, expected);
   if (result.kind === "too-large" && isAgriCacheOn()) tooLargeSelections.add(tooLargeKey);
   if (isStale() || result.kind !== "ok") return null;
   let snap: __esri.FeatureLayer;
