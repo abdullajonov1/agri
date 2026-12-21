@@ -316,3 +316,23 @@ export const resolveClickFeatureAt = async (host: PopupWidgetHost, ev: __esri.Vi
   if (!g) return null;
   return { graphic: g, queryHitLayer };
 };
+
+const oidFieldOf = (layer: __esri.FeatureLayer | null | undefined): string | null =>
+  layer?.objectIdField ||
+  layer?.fields?.find((fld) => fld.type === "oid")?.name ||
+  null;
+
+/**
+ * Object-id field of a click layer. A live MapImage sublayer (e.g. the land
+ * image layers) exposes neither objectIdField nor fields, so fall back to the
+ * detached off-map client that carries the service metadata.
+ */
+export const resolveLayerOidField = async (host: PopupWidgetHost, layer: __esri.FeatureLayer): Promise<string | null> => {
+  const direct = oidFieldOf(layer);
+  if (direct) return direct;
+  try {
+    return oidFieldOf(await host.getDetachedQueryLayer(layer));
+  } catch {
+    return null;
+  }
+};

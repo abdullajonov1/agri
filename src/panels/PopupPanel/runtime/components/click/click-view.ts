@@ -5,6 +5,7 @@ import { AGRI_TABLE_JOIN_FIELD } from "../../../../../gis/agri-table-data-source
 import { resolveRegionIdFromAttributes, resolveCropIdFromAttributes } from "../../../../../gis/agri-polygon-api-source";
 import { prefetchVegetationOverlayForUniqueid } from "../../../../../gis/agri-vegetation-overlay-prefetch";
 import { getQueryableLayer, getAgriLayerMapKey, isMapImageOwnedLayer, isMapImageGroupSublayer, safeLoadMapLayer } from "../../../../../gis/feature-layer-data";
+import { resolveLayerOidField } from "./click-layers";
 import type { PopupAttributes } from "../../popup-types";
 import { messageOr, messageOrString } from "../../popup-type-guards";
 
@@ -237,10 +238,8 @@ export const onViewClick = async (host: PopupWidgetHost, ev: __esri.ViewClickEve
       definitionExpression: clickedLayer.definitionExpression || null,
     });
 
-    const oidField =
-      clickedLayer.objectIdField ||
-      clickedLayer.fields?.find((fld) => fld.type === "oid")?.name ||
-      null;
+    const oidField = await resolveLayerOidField(host, clickedLayer);
+    if (isStale()) return;
 
     if (!oidField) {
       if (!isStale()) {

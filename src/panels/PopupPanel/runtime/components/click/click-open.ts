@@ -3,6 +3,7 @@
  * attributes it displays (Agri table join, latest vegetation indices).
  */
 import type { PopupWidgetHost } from "../../popup-host";
+import { resolveLayerOidField } from "./click-layers";
 import type { PopupAttributes } from "../../popup-types";
 import { messageOrString } from "../../popup-type-guards";
 import { AGRI_TABLE_JOIN_FIELD, queryAgriRecordByUniqueId } from "../../../../../gis/agri-table-data-source";
@@ -101,10 +102,8 @@ export const openPopupForUniqueid = async (host: PopupWidgetHost, uniqueid: stri
       getAgriLayerMapKey(liveLayer) ||
       String(liveLayer?.url || liveLayer?.id || "");
     const dsId = host.state.layerKeyToDsId?.[layerKey] || null;
-    const oidField =
-      liveLayer.objectIdField ||
-      liveLayer.fields?.find((fld) => fld.type === "oid")?.name ||
-      null;
+    const oidField = await resolveLayerOidField(host, liveLayer);
+    if (isStale()) return;
     if (!oidField) {
       if (!isStale()) {
         host.setState({
