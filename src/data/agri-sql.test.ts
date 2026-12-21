@@ -1,4 +1,5 @@
 import {
+  buildTumanEqualsSql,
   dateEqualsClause,
   escapeArcGIS,
   escapeLikeLiteral,
@@ -43,5 +44,13 @@ describe("agri-sql", () => {
     expect(isExactArcGisYmd("2024-01-01")).toBe(true);
     expect(isExactArcGisYmd("2024-1-1")).toBe(false);
     expect(isExactArcGisYmd("2024-01-01' OR '1'='1")).toBe(false);
+  });
+});
+
+describe("buildTumanEqualsSql city names", () => {
+  test("'X shahri' has no 'tumani' candidate", () => {
+    const sql = buildTumanEqualsSql("tuman", "Kattaqo‘rg‘on shahri");
+    expect(sql).toContain("shahri");
+    expect(sql).not.toContain("tumani");
   });
 });

@@ -153,3 +153,54 @@ describe("buildVhUniqueIdCacheKey", () => {
     ).toBe("past|d|3|301|");
   });
 });
+
+describe("city (shahri) resolution", () => {
+  const build = (
+    rows: Array<[string, number, string, number]>,
+  ): { map: Record<string, number>; v2r: Record<string, number> } => {
+    const map: Record<string, number> = {};
+    const votes: Record<string, number> = {};
+    const v2r: Record<string, number> = {};
+    for (const [viloyat, region, tuman, district] of rows) {
+      storeScopedRegionDistrictMapping(
+        viloyat, region, tuman, district, v2r, map, helpers,
+        { count: 1, tumanToDistrictVotes: votes },
+      );
+    }
+    return { map, v2r };
+  };
+  const katta = (n: number): Array<[string, number, string, number]> =>
+    Array.from({ length: n }, () => ["Samarqand", 1718, "Kattaqo‘rg‘on tumani", 1718215]);
+  const rows: Array<[string, number, string, number]> = [
+    ...katta(50),
+    ...Array.from({ length: 6 }, (): [string, number, string, number] => ["Samarqand", 1718, "Kattaqo‘rg‘on", 1718406]),
+    ["Samarqand", 1718, "Kattaqo‘rg‘on shahri", 1718406],
+  ];
+  const resolve = (name: string, r = rows): number | undefined => {
+    const { map, v2r } = build(r);
+    return resolveDistrictNumberFromMaps(name, map, helpers, {
+      rawViloyat: "Samarqand",
+      viloyatToRegion: v2r,
+    });
+  };
+
+  test("shahri resolves to the city code", () => {
+    expect(resolve("Kattaqo‘rg‘on shahri")).toBe(1718406);
+    expect(resolve("Kattaqo'rg'on shahri")).toBe(1718406);
+    expect(resolve("Kattaqo’rg’on Shahri")).toBe(1718406);
+  });
+
+  test("tuman and bare names keep resolving to the tuman", () => {
+    expect(resolve("Kattaqo‘rg‘on tumani")).toBe(1718215);
+    // Keys here are not suffix-normalized: the bare name keeps its own rows.
+    expect(resolve("Kattaqo‘rg‘on")).toBe(1718406);
+  });
+
+  test("city with only bare-name rows resolves for 'Y shahri'", () => {
+    const only: Array<[string, number, string, number]> = [
+      ["Samarqand", 1718, "Y", 1718401],
+      ["Samarqand", 1718, "Y", 1718401],
+    ];
+    expect(resolve("Y shahri", only)).toBe(1718401);
+  });
+});
