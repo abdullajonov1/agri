@@ -12,6 +12,12 @@ jest.mock("../shared/agri-access-config", () => ({
   getAccessWhere: (): string => mockGetAccess(),
 }));
 
+const mockShapeCount = jest.fn(async (): Promise<number | null> => null);
+jest.mock("../data/agri-land-facts", () => ({
+  getLandShapeCount: (...args: unknown[]): Promise<number | null> =>
+    (mockShapeCount as unknown as (...a: unknown[]) => Promise<number | null>)(...args),
+}));
+
 const mockReserveQuery = jest.fn();
 const mockUnusedQuery = jest.fn();
 jest.mock("./agri-reserve-land-data-source", () => ({
@@ -647,7 +653,7 @@ describe("syncAgriLandLayers snapshot", () => {
     ]);
   };
 
-  beforeEach(() => { mockLoad.mockReset(); ctorOf(); });
+  beforeEach(() => { mockLoad.mockReset(); ctorOf(); mockShapeCount.mockClear(); });
 
   it("queries once, keeps the server layer hidden and shows the snapshot above it", async () => {
     const { s, q, layers, view } = setup();
@@ -658,6 +664,26 @@ describe("syncAgriLandLayers snapshot", () => {
     expect(out.id).toBe(`${SNAP_PREFIX}reserve`);
     expect(out.visible).toBe(true);
     expect(layers.items[1]).toBe(out);
+  });
+
+  it("sends the facts shape count as expectedCount: 2 pages together", async () => {
+    mockShapeCount.mockResolvedValueOnce(7470);
+    const { q, view } = setup();
+    q.sourceJSON = { standardMaxRecordCount: 4000 };
+    await syncAgriLandLayers(view, "reserve", SCOPE);
+    const offsets = q.queryFeatures.mock.calls.map((c) => c[0].resultOffset);
+    expect(offsets).toEqual([0, 4000]);
+  });
+
+  it("with a crop filter the count is not used and paging is sequential", async () => {
+    mockShapeCount.mockResolvedValue(7470);
+    const { q, view } = setup();
+    q.sourceJSON = { standardMaxRecordCount: 4000 };
+    await syncAgriLandLayers(view, "reserve", SCOPE, "crop_id = 'x'");
+    expect(q.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(mockShapeCount).not.toHaveBeenCalled();
+    mockShapeCount.mockReset();
+    mockShapeCount.mockResolvedValue(null);
   });
 
   it("reuses the snapshot for the same where and renderer", async () => {
@@ -680,6 +706,7 @@ describe("syncAgriLandLayers snapshot", () => {
 
   it("falls back to the tiled server layer when the snapshot is not possible", async () => {
     const { s, q, view } = setup();
+    q.sourceJSON = { standardMaxRecordCount: 30000 };
     q.queryFeatures.mockResolvedValue({ features: [], exceededTransferLimit: true });
     const out = await syncAgriLandLayers(view, "reserve", SCOPE);
     expect(out).toBe(s);
@@ -756,6 +783,7 @@ describe("syncAgriLandLayers snapshot", () => {
 
   it("on fallback the filter is set only after the snapshot attempt", async () => {
     const { s, q, view } = setup();
+    q.sourceJSON = { standardMaxRecordCount: 30000 };
     const order: string[] = [];
     q.queryFeatures.mockImplementation(async () => {
       order.push(`query:${s.definitionExpression}`);
@@ -775,6 +803,7 @@ describe("syncAgriLandLayers snapshot", () => {
 
   it("a too-large selection is not queried again for the same overlay and where", async () => {
     const { s, q, view } = setup();
+    q.sourceJSON = { standardMaxRecordCount: 30000 };
     q.queryFeatures.mockResolvedValue({ features: [], exceededTransferLimit: true });
     await syncAgriLandLayers(view, "reserve", SCOPE);
     s.visible = false;
@@ -795,6 +824,7 @@ describe("syncAgriLandLayers snapshot", () => {
 
   it("with the cache off a too-large selection is queried again", async () => {
     const { q, view } = setup();
+    q.sourceJSON = { standardMaxRecordCount: 30000 };
     q.queryFeatures.mockResolvedValue({ features: [], exceededTransferLimit: true });
     await syncAgriLandLayers(view, "reserve", SCOPE);
     setAgriCacheOn(false);

@@ -43,16 +43,18 @@ import {
   getLandFacts,
   getLandScope,
   selectLandCropRows,
+  getLandShapeCount,
   selectLandRegionRows,
+  selectLandShapeCount,
   selectLandSum,
   type LandFactRow,
 } from "./agri-land-facts";
 
 const RESERVE = [
-  { region: 1727, district: 5, tuman: "Bekobod", turi: "Bug‘doy", crop_id: "Bug‘doy", ha: 10 },
-  { region: 1727, district: 5, tuman: "Bekobod", turi: "Paxta", crop_id: "Paxta", ha: 5 },
-  { region: 1727, district: 6, tuman: "Zangiota", turi: "Paxta", crop_id: "Paxta", ha: 1 },
-  { region: 1724, district: 3, tuman: "Guliston", turi: "Paxta", crop_id: "Paxta", ha: 4 },
+  { region: 1727, district: 5, tuman: "Bekobod", turi: "Bug‘doy", crop_id: "Bug‘doy", ha: 10, n: 3 },
+  { region: 1727, district: 5, tuman: "Bekobod", turi: "Paxta", crop_id: "Paxta", ha: 5, n: 3 },
+  { region: 1727, district: 6, tuman: "Zangiota", turi: "Paxta", crop_id: "Paxta", ha: 1, n: 3 },
+  { region: 1724, district: 3, tuman: "Guliston", turi: "Paxta", crop_id: "Paxta", ha: 4, n: 3 },
 ];
 
 function setResult(rows: Array<Record<string, unknown>>): void {
@@ -98,7 +100,7 @@ describe("getLandFacts", () => {
     expect(queryMock).toHaveBeenCalledTimes(2);
     expect(spec.where).toBe("yil = 2026");
     expect(spec.groupByFieldsForStatistics).toEqual(["region", "district", "tuman"]);
-    expect(unused).toEqual([{ region: 1727, district: 5, tuman: "Bekobod", turi: "", cropId: "", ha: 7 }]);
+    expect(unused).toEqual([{ region: 1727, district: 5, tuman: "Bekobod", turi: "", cropId: "", ha: 7, n: 0 }]);
   });
 
   test("returns [] without a query when access is denied or year missing", async () => {
@@ -116,13 +118,13 @@ describe("getLandFacts", () => {
 
 describe("selectors", () => {
   const rows: LandFactRow[] = RESERVE.map((r) => ({
-    region: r.region, district: r.district, tuman: r.tuman, turi: r.turi, cropId: r.crop_id, ha: r.ha,
+    region: r.region, district: r.district, tuman: r.tuman, turi: r.turi, cropId: r.crop_id, ha: r.ha, n: r.n,
   }));
 
   test("region rows group by region code, spelling variants give one total", () => {
     const variants: LandFactRow[] = [
-      { region: 1727, district: 5, tuman: "Bekobod", turi: "", cropId: "", ha: 3 },
-      { region: 1727, district: 6, tuman: "Zangiota", turi: "", cropId: "", ha: 2 },
+      { region: 1727, district: 5, tuman: "Bekobod", turi: "", cropId: "", ha: 3, n: 1 },
+      { region: 1727, district: 6, tuman: "Zangiota", turi: "", cropId: "", ha: 2, n: 1 },
     ];
     const out = selectLandRegionRows(variants, { regionNames: { 1727: "Toshkent" } });
     expect(out.rows).toHaveLength(1);
@@ -141,6 +143,25 @@ describe("selectors", () => {
       { cropId: "Bug‘doy", turi: "Bug‘doy", ha: 10 },
       { cropId: "Paxta", turi: "Paxta", ha: 5 },
     ]);
+  });
+});
+
+describe("shape counts", () => {
+  test("the grouped query also counts shapes, no extra request", async () => {
+    await getLandFacts("reserve", "2026");
+    const spec = queryMock.mock.calls[0][1] as { outStatistics: unknown[] };
+    expect(spec.outStatistics).toContainEqual({
+      statisticType: "count", onStatisticField: "objectid", outStatisticFieldName: "n",
+    });
+  });
+
+  test("counts for viloyat and tuman by name or code, null when unknown", async () => {
+    const before = queryMock.mock.calls.length;
+    expect(await getLandShapeCount("reserve", { yil: "2026", viloyat: "Toshkent" })).toBe(9);
+    expect(await getLandShapeCount("reserve", { yil: "2026", viloyat: "Toshkent", tuman: "Bekobod" })).toBe(6);
+    expect(await getLandShapeCount("reserve", { yil: "2026", viloyat: "Nowhere" })).toBeNull();
+    expect(queryMock.mock.calls.length - before).toBe(1);
+    expect(selectLandShapeCount([], { region: 1 })).toBeNull();
   });
 });
 

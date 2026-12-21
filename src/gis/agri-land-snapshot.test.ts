@@ -33,14 +33,16 @@ describe("queryLandSnapshot", () => {
       outSpatialReference: SR,
       maxAllowableOffset: 1,
       resultType: "standard",
+      orderByFields: ["objectid ASC"],
+      resultOffset: 0,
       num: 1000,
     });
   });
 
-  it("caps the count at 20000 and prefers standardMaxRecordCount", async () => {
+  it("caps the count at 30000 and prefers standardMaxRecordCount", async () => {
     const big = serverLayer({ features: [] }, { standardMaxRecordCount: 50000 });
     await queryLandSnapshot(big.layer, "a=1", SR);
-    expect(big.query.mock.calls[0][0].num).toBe(20000);
+    expect(big.query.mock.calls[0][0].num).toBe(30000);
     const std = serverLayer({ features: [] }, { standardMaxRecordCount: 5000, maxRecordCount: 100 });
     await queryLandSnapshot(std.layer, "a=1", SR);
     expect(std.query.mock.calls[0][0].num).toBe(5000);
@@ -49,10 +51,75 @@ describe("queryLandSnapshot", () => {
     expect(none.query.mock.calls[0][0].num).toBe(2000);
   });
 
-  it("reports too-large when the transfer limit was exceeded", async () => {
-    const { layer, query } = serverLayer({ features: [{}], exceededTransferLimit: true });
+  it("reports too-large when the transfer limit is still exceeded at the maximum", async () => {
+    const { layer, query } = serverLayer(
+      { features: [{}], exceededTransferLimit: true },
+      { standardMaxRecordCount: 30000 },
+    );
     expect(await queryLandSnapshot(layer, "a=1", SR)).toEqual({ kind: "too-large" });
     expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  const paged = (sourceJSON: Record<string, unknown>, pages: Array<{ n: number; more: boolean }>) => {
+    let call = 0;
+    const query = jest.fn(async (q: { resultOffset: number }) => {
+      const page = pages[Math.min(call++, pages.length - 1)];
+      return {
+        features: Array.from({ length: page.n }, (_, i) => ({ attributes: { objectid: q.resultOffset + i } })),
+        exceededTransferLimit: page.more,
+      };
+    });
+    return { layer: { queryFeatures: query, sourceJSON, objectIdField: "objectid" } as unknown as __esri.FeatureLayer, query };
+  };
+
+  it("fires ceil(expectedCount / cap) pages together", async () => {
+    const { layer, query } = paged({ standardMaxRecordCount: 4000 }, [{ n: 4000, more: false }, { n: 3470, more: false }]);
+    const out = await queryLandSnapshot(layer, "a=1", SR, 7470);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls.map((c) => c[0].resultOffset)).toEqual([0, 4000]);
+    expect(out.kind).toBe("ok");
+  });
+
+  it("pages sequentially without expectedCount until a page has no more", async () => {
+    const { layer, query } = paged({ standardMaxRecordCount: 100 }, [
+      { n: 100, more: true }, { n: 100, more: true }, { n: 10, more: false },
+    ]);
+    const out = await queryLandSnapshot(layer, "a=1", SR);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(out.kind === "ok" && out.features.length).toBe(210);
+  });
+
+  it("asks for one more page when the last page still reports more", async () => {
+    const { layer, query } = paged({ standardMaxRecordCount: 100 }, [
+      { n: 100, more: false }, { n: 100, more: true }, { n: 5, more: false },
+    ]);
+    await queryLandSnapshot(layer, "a=1", SR, 200);
+    expect(query).toHaveBeenCalledTimes(3);
+  });
+
+  it("is too-large without any query when expectedCount exceeds the maximum", async () => {
+    const { layer, query } = paged({}, [{ n: 1, more: false }]);
+    expect(await queryLandSnapshot(layer, "a=1", SR, 30001)).toEqual({ kind: "too-large" });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("fails as a whole when one page fails", async () => {
+    const query = jest.fn(async (q: { resultOffset: number }) => {
+      if (q.resultOffset > 0) throw new Error("boom");
+      return { features: [], exceededTransferLimit: false };
+    });
+    const layer = { queryFeatures: query, sourceJSON: { standardMaxRecordCount: 100 } } as unknown as __esri.FeatureLayer;
+    expect(await queryLandSnapshot(layer, "a=1", SR, 200)).toEqual({ kind: "failed" });
+  });
+
+  it("drops duplicate objectids", async () => {
+    const query = jest.fn(async () => ({
+      features: [{ attributes: { objectid: 1 } }, { attributes: { objectid: 1 } }, { attributes: { objectid: 2 } }],
+      exceededTransferLimit: false,
+    }));
+    const layer = { queryFeatures: query, sourceJSON: {}, objectIdField: "objectid" } as unknown as __esri.FeatureLayer;
+    const out = await queryLandSnapshot(layer, "a=1", SR);
+    expect(out.kind === "ok" && out.features).toHaveLength(2);
   });
 
   it("reports failed when the query throws", async () => {
