@@ -3,11 +3,17 @@ jest.mock("../feature-layer-data", () => ({
     !!e && Number.isFinite(e.xmin) && Number.isFinite(e.xmax) && (e.xmax as number) > (e.xmin as number),
 }));
 
+jest.mock("./boundary-persist", () => ({
+  getPersistedOutline: jest.fn(() => Promise.resolve(null)),
+  putPersistedOutline: jest.fn(() => Promise.resolve()),
+}));
+
 import type FeatureLayer from "esri/layers/FeatureLayer";
 import type GraphicsLayer from "esri/layers/GraphicsLayer";
 import type Graphic from "esri/Graphic";
 import type Extent from "esri/geometry/Extent";
 import type { AdminBoundaryView } from "./boundary-modules";
+import { getPersistedOutline, putPersistedOutline } from "./boundary-persist";
 import {
   drawLoadedOutline,
   extentFromFeatures,
@@ -42,6 +48,7 @@ const feat = (attrs: Props, extent: FakeExtent | null = ext(0, 1)): Graphic =>
   ({
     attributes: attrs,
     geometry: extent ? { type: "polygon", extent, centroid: { type: "point" } } : null,
+    toJSON: () => ({ attributes: attrs, geometry: extent ? { rings: [] } : null }),
   }) as unknown as Graphic;
 
 interface QueryResult {
@@ -73,6 +80,10 @@ function fakeQueryLayer(
 class FakeGraphic {
   constructor(props: Props) {
     Object.assign(this, props);
+  }
+
+  static fromJSON(json: { attributes: Props; geometry: unknown }): Graphic {
+    return feat(json.attributes, json.geometry ? ext(0, 1) : null);
   }
 }
 
@@ -533,5 +544,67 @@ describe("outline query cache switch", () => {
     resetResultCachesIfOff();
     await runWhere(layer);
     expect(queries).toHaveLength(1);
+  });
+});
+
+describe("outline query persistence", () => {
+  const getMock = getPersistedOutline as jest.Mock;
+  const putMock = putPersistedOutline as jest.Mock;
+  beforeEach(() => {
+    getMock.mockReset().mockResolvedValue(null);
+    putMock.mockReset().mockResolvedValue(undefined);
+  });
+  const run = (layer: FeatureLayer, where: string, geometry?: unknown) =>
+    queryAndDrawOutline({
+      queryLayer: layer,
+      outlineLayer: outlineLayer().layer,
+      Graphic: GraphicCls,
+      where,
+      view: null,
+      outlineWidth: 2,
+      bordersVisible: true,
+      geometry: geometry as never,
+    });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  test("a persisted entry is used with no query", async () => {
+    const { layer, queries } = fakeQueryLayer([{ features: [feat({ OID: 9 })] }]);
+    getMock.mockResolvedValue([{ attributes: { OID: 1 }, geometry: { rings: [] } }]);
+    const result = await run(layer, "p = 1");
+    expect(queries).toHaveLength(0);
+    expect(result.featureCount).toBe(1);
+    expect(result.features[0].attributes).toEqual({ OID: 1 });
+    expect(getMock.mock.calls[0][0]).toContain("p = 1");
+  });
+
+  test("first call persists the successful result", async () => {
+    const { layer } = fakeQueryLayer([{ features: [feat({ OID: 1 })] }]);
+    await run(layer, "p = 2");
+    await flush();
+    expect(putMock).toHaveBeenCalledTimes(1);
+    expect(putMock.mock.calls[0][1]).toEqual([{ attributes: { OID: 1 }, geometry: { rings: [] } }]);
+  });
+
+  test("failed or empty results are not persisted", async () => {
+    await run(fakeQueryLayer([new Error("x")]).layer, "p = 3");
+    await run(fakeQueryLayer([{ features: [] }]).layer, "p = 4");
+    await flush();
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
+  test("geometry queries never read or write the store", async () => {
+    const { layer } = fakeQueryLayer([{ features: [feat({ OID: 1 })] }]);
+    await run(layer, "p = 5", { type: "polygon" });
+    await flush();
+    expect(getMock).not.toHaveBeenCalled();
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
+  test("a store read failure falls back to the query", async () => {
+    getMock.mockRejectedValue(new Error("idb"));
+    const { layer, queries } = fakeQueryLayer([{ features: [feat({ OID: 1 })] }]);
+    const result = await run(layer, "p = 6");
+    expect(queries).toHaveLength(1);
+    expect(result.featureCount).toBe(1);
   });
 });
