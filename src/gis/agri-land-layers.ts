@@ -567,10 +567,10 @@ async function showImagePath(
   if (snap) snap.visible = false;
   await waitUntilViewStops(view);
   if (isStale()) return null;
-  const renderer =
-    colourByCrop && overlay === "reserve"
-      ? await landImageRenderer(serverLayer, overlay, scope, isStale)
-      : null;
+  // Both overlays: crop colours for reserve, the red symbol for unused land.
+  const renderer = colourByCrop
+    ? await landImageRenderer(serverLayer, overlay, scope, isStale)
+    : null;
   if (isStale()) return null;
   return showLandImageLayer({
     view,
