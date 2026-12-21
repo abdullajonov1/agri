@@ -2,7 +2,7 @@
   "name": "agri",
   "label": "Space Agro Monitoring ",
   "type": "widget",
-  "version": "6.3.6",
+  "version": "6.3.7",
   "exbVersion": "1.16.0",
   "author": "abdullajonov1",
   "description": "Space Agro Monitoring. Portal package: https://abdullajonov1.github.io/agri/widgets/Agro_widgetV6/manifest.json — Reserve / unused land layers, reserve crop chart with map filter. 6.3.3: Jadval no longer slides up / gets clipped when a selected row is centred (scrolls only the table; Graff/Zaxira swap slot is overflow:clip).",
