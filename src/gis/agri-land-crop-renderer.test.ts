@@ -101,12 +101,6 @@ describe("applyLandCropRenderer", () => {
     expect((layer.renderer as unknown as { type: string }).type).toBe("unique-value");
   });
 
-  it("weights unused land by its own area field", async () => {
-    const layer = { fields, renderer: null } as unknown as __esri.FeatureLayer;
-    await applyLandCropRenderer(layer, "unused", SCOPE);
-    expect(rowsMock).toHaveBeenCalledWith(expect.objectContaining({ id: "unused" }), SCOPE, "Maydon");
-  });
-
   it("keeps the layer renderer when superseded or without rows", async () => {
     const own = { type: "simple" };
     const layer = { fields, renderer: own } as unknown as __esri.FeatureLayer;
@@ -162,5 +156,50 @@ describe("getLandImageRenderer", () => {
   it("is null when a newer sync superseded it", async () => {
     const layer = { fields } as __esri.FeatureLayer;
     await expect(getLandImageRenderer(layer, "reserve", SCOPE, () => true)).resolves.toBeNull();
+  });
+
+  it("returns the red simple renderer for unused land without any crop-row query", async () => {
+    const layer = { fields } as __esri.FeatureLayer;
+    const renderer = await getLandImageRenderer(layer, "unused", SCOPE);
+    expect(renderer).toEqual({
+      type: "simple",
+      symbol: {
+        type: "simple-fill",
+        color: [229, 57, 53, 0.35],
+        outline: { color: [229, 57, 53, 1], width: 1.5 },
+      },
+      label: "Foydalanilmagan yer",
+    });
+    expect(queryLandCropRows).not.toHaveBeenCalled();
+    expect(queryReserveCropRows).not.toHaveBeenCalled();
+  });
+});
+
+describe("unused land renderer", () => {
+  const rowsMock = queryLandCropRows as jest.Mock;
+  const reserveRowsMock = queryReserveCropRows as jest.Mock;
+
+  beforeEach(() => {
+    rowsMock.mockReset().mockResolvedValue(ROWS);
+    reserveRowsMock.mockReset().mockResolvedValue(ROWS);
+  });
+
+  it("applyLandCropRenderer sets the red simple renderer on unused land without a query", async () => {
+    const layer = { fields, renderer: null } as unknown as __esri.FeatureLayer;
+    await expect(applyLandCropRenderer(layer, "unused", SCOPE)).resolves.toBe(true);
+    expect(layer.renderer).toMatchObject({
+      type: "simple",
+      symbol: { type: "simple-fill", color: [229, 57, 53, 0.35] },
+    });
+    expect(rowsMock).not.toHaveBeenCalled();
+    expect(reserveRowsMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps reserve colouring on the shared reserve rows", async () => {
+    const layer = { fields } as __esri.FeatureLayer;
+    const renderer = await getLandImageRenderer(layer, "reserve", SCOPE);
+    expect(renderer?.field).toBe("Turi");
+    expect(reserveRowsMock).toHaveBeenCalledWith(SCOPE);
+    expect(rowsMock).not.toHaveBeenCalled();
   });
 });
