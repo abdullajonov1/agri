@@ -16,6 +16,7 @@ import type { ViloyatDistrictFilter } from "./boundary-where";
 import { filterDistrictFeaturesToViloyat, pickDistrictFeatures } from "./boundary-where";
 import type { AdminBoundaryView } from "./boundary-modules";
 import { boundaryErrorText } from "./boundary-error";
+import { getPersistedOutline, putPersistedOutline } from "./boundary-persist";
 import {
   addGraphicSafely,
   buildDistrictOutlineSymbol,
@@ -78,6 +79,8 @@ interface PagedQueryOptions {
   geometry: Geometry | null;
   spatialRelationship: SpatialRelationship;
   maxAllowableOffset?: number;
+  /** Needed to rebuild saved outlines; without it nothing is persisted. */
+  Graphic?: typeof Graphic;
 }
 
 async function queryAllPages(
@@ -196,6 +199,50 @@ async function queryOutlineFeaturesUncached(
   return features;
 }
 
+/** Saved outline JSON -> Graphics; null when absent, malformed or not rebuildable. */
+function rebuildPersisted(
+  saved: unknown,
+  GraphicClass: typeof Graphic | undefined,
+): Graphic[] | null {
+  if (!GraphicClass || !Array.isArray(saved) || !saved.length) return null;
+  try {
+    return saved.map((json) => GraphicClass.fromJSON(json));
+  } catch (err) {
+    agroV5Log("admin-boundary:persist-rebuild-failed", { error: boundaryErrorText(err) }, "tuman");
+    return null;
+  }
+}
+
+/** Fire-and-forget save of a successful, non-empty result. */
+function persistOutline(storeKey: string, features: Graphic[]): void {
+  if (!features.length) return;
+  try {
+    const json = features.map((f) => f.toJSON());
+    void putPersistedOutline(storeKey, json);
+  } catch (err) {
+    agroV5Log("admin-boundary:persist-failed", { error: boundaryErrorText(err) }, "tuman");
+  }
+}
+
+async function loadWithPersist(
+  opts: PagedQueryOptions,
+  view: AdminBoundaryView | null | undefined,
+  key: string,
+): Promise<Graphic[]> {
+  const storeKey = `${opts.queryLayer.url}|${key}`;
+  let saved: unknown = null;
+  try {
+    saved = await getPersistedOutline(storeKey);
+  } catch {
+    saved = null; // store trouble must never block the query
+  }
+  const rebuilt = rebuildPersisted(saved, opts.Graphic);
+  if (rebuilt) return rebuilt;
+  const features = await queryOutlineFeaturesUncached(opts, view);
+  if (opts.Graphic) persistOutline(storeKey, features);
+  return features;
+}
+
 async function queryOutlineFeatures(
   opts: PagedQueryOptions,
   view: AdminBoundaryView | null | undefined,
@@ -205,7 +252,7 @@ async function queryOutlineFeatures(
   const features = await cachedPerLayer(
     opts.queryLayer,
     key,
-    () => queryOutlineFeaturesUncached(opts, view),
+    () => loadWithPersist(opts, view, key),
     (list) => list.length === 0,
   );
   return features.slice();
@@ -495,6 +542,7 @@ export async function queryAndDrawOutline(
     geometry,
     spatialRelationship,
     maxAllowableOffset: opts.maxAllowableOffset,
+    Graphic: opts.Graphic,
   });
 
   if (opts.isStale?.()) {
