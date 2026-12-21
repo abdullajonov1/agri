@@ -81,6 +81,27 @@ const show = (s: Setup, where: string, renderer: unknown = null, overlay: "reser
     isStale,
   });
 
+describe("landImageUrl with a separate layer id (WebMap layers)", () => {
+  // Live: the WebMap land layers have url '.../Agri_reserve_land/FeatureServer'
+  // and layerId 1, so the image path was never taken.
+  it("uses the layer id when the url ends at the service", () => {
+    expect(landImageUrl("https://x/Agriculture/Agri_reserve_land/FeatureServer", 1)).toEqual({
+      url: "https://x/Agriculture/Agri_reserve_land/MapServer",
+      sublayerId: 1,
+    });
+    expect(canShowLandImage("https://x/y/FeatureServer/", 2)).toBe(true);
+  });
+
+  it("needs a layer id when the url has none", () => {
+    expect(landImageUrl("https://x/y/FeatureServer")).toBeNull();
+    expect(landImageUrl("https://x/y/FeatureServer", Number.NaN)).toBeNull();
+  });
+
+  it("prefers the id in the url", () => {
+    expect(landImageUrl("https://x/y/FeatureServer/3", 1)?.sublayerId).toBe(3);
+  });
+});
+
 describe("landImageUrl", () => {
   it("derives the MapServer url and the sublayer id from the FeatureServer url", () => {
     expect(landImageUrl(RESERVE_URL)).toEqual({ url: "https://x/Agriculture/Agri_reserve_land/MapServer", sublayerId: 1 });
