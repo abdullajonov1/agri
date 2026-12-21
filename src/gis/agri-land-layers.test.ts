@@ -31,6 +31,18 @@ jest.mock("./agri-unused-land-data-source", () => ({
   getAgriUnusedLandLayer: (): Promise<unknown> => mockUnusedQuery(),
 }));
 
+const mockCanImage = jest.fn((_url: string): boolean => false);
+const mockShowImage = jest.fn(async (_o: Record<string, unknown>): Promise<unknown> => null);
+jest.mock("./agri-land-image-layer", () => ({
+  ...jest.requireActual("./agri-land-image-layer"),
+  canShowLandImage: (url: string): boolean => mockCanImage(url),
+  showLandImageLayer: (o: Record<string, unknown>): Promise<unknown> => mockShowImage(o),
+}));
+const mockImageRenderer = jest.fn(async (..._a: unknown[]): Promise<unknown> => null);
+jest.mock("./agri-land-crop-renderer", () => ({
+  getLandImageRenderer: (...args: unknown[]): Promise<unknown> => mockImageRenderer(...args),
+}));
+
 import { setAgriCacheOn } from "../shared/agri-cache-switch";
 import { beginAgriSelectionZoom } from "./agri-map-zoom-signal";
 import {
@@ -42,6 +54,9 @@ import {
 } from "./agri-land-layers";
 
 beforeEach(() => {
+  mockCanImage.mockReset().mockReturnValue(false);
+  mockShowImage.mockReset().mockResolvedValue(null);
+  mockImageRenderer.mockReset().mockResolvedValue(null);
   forgetTooLargeLandSelections();
   mockLandScope.mockReset().mockResolvedValue(null);
   const unavailable = async (): Promise<never> => { throw new Error("no query layer"); };
@@ -910,4 +925,157 @@ describe("syncAgriLandLayers snapshot", () => {
   function unusedLayer(): FakeLayer {
     return fakeLayer({ title: "Agri unused land" });
   }
+});
+
+describe("syncAgriLandLayers server image", () => {
+  const reserveServer = (): FakeLayer & { queryFeatures: jest.Mock } => ({
+    ...fakeLayer({ url: "https://x/Agri_reserve_land/FeatureServer/1", title: "agri reserve land", visible: true }),
+    queryFeatures: jest.fn(),
+  });
+  const snapshot = (): FakeLayer & { id: string } => ({
+    ...fakeLayer({ title: "agri reserve land", visible: true }),
+    id: "agri-land-snapshot-reserve",
+  });
+  const imageLayer = (overlay: string, visible = true): FakeLayer & { id: string } => ({
+    ...fakeLayer({ visible }),
+    id: `agri-land-image-${overlay}`,
+  });
+  const viewWith = (layers: unknown[]): __esri.MapView =>
+    ({
+      map: { allLayers: { toArray: () => layers }, add: jest.fn(), layers: undefined },
+      spatialReference: { wkid: 1 },
+    }) as unknown as __esri.MapView;
+
+  beforeEach(() => {
+    mockCanImage.mockReturnValue(true);
+  });
+
+  it("shows the image layer first: tiled layer and snapshot stay hidden, nothing is queried", async () => {
+    const server = reserveServer();
+    const snap = snapshot();
+    const image = imageLayer("reserve");
+    mockShowImage.mockResolvedValue(image);
+    const out = await syncAgriLandLayers(viewWith([server, snap]), "reserve", SCOPE);
+    expect(out).toBe(image);
+    expect(server.visible).toBe(false);
+    expect(snap.visible).toBe(false);
+    expect(server.queryFeatures).not.toHaveBeenCalled();
+    expect(mockReserveQuery).not.toHaveBeenCalled();
+    expect(mockShowImage).toHaveBeenCalledWith(
+      expect.objectContaining({ overlay: "reserve", where: expect.stringContaining("yil LIKE '2026%'"), serverLayer: server }),
+    );
+  });
+
+  it("passes the crop where and the crop colours to the image layer (reserve only)", async () => {
+    const server = reserveServer();
+    const renderer = { type: "unique-value", field: "turi" };
+    mockImageRenderer.mockResolvedValue(renderer);
+    mockShowImage.mockResolvedValue(imageLayer("reserve"));
+    const beforeShow = jest.fn(async () => true);
+    await syncAgriLandLayers(viewWith([server]), "reserve", SCOPE, "turi = 'Paxta'", beforeShow);
+    expect(mockShowImage).toHaveBeenCalledWith(
+      expect.objectContaining({ renderer, where: expect.stringContaining("(turi = 'Paxta')") }),
+    );
+    expect(mockImageRenderer).toHaveBeenCalledWith(server, "reserve", SCOPE, expect.any(Function));
+    expect(beforeShow).not.toHaveBeenCalled();
+  });
+
+  it("keeps the service's own drawing when no colouring is asked for", async () => {
+    mockShowImage.mockResolvedValue(imageLayer("reserve"));
+    await syncAgriLandLayers(viewWith([reserveServer()]), "reserve", SCOPE);
+    expect(mockImageRenderer).not.toHaveBeenCalled();
+    expect(mockShowImage).toHaveBeenCalledWith(expect.objectContaining({ renderer: null }));
+  });
+
+  it("still shows the image when the crop colours cannot be built", async () => {
+    mockImageRenderer.mockRejectedValue(new Error("rows failed"));
+    mockShowImage.mockResolvedValue(imageLayer("reserve"));
+    const out = await syncAgriLandLayers(viewWith([reserveServer()]), "reserve", SCOPE, "", jest.fn());
+    expect(out).not.toBeNull();
+    expect(mockShowImage).toHaveBeenCalledWith(expect.objectContaining({ renderer: null }));
+  });
+
+  it("falls back to the snapshot path when the image layer is not possible", async () => {
+    const server = reserveServer();
+    mockShowImage.mockResolvedValue(null);
+    const out = await syncAgriLandLayers(viewWith([server]), "reserve", SCOPE);
+    expect(mockReserveQuery).toHaveBeenCalled();
+    expect(out).toBe(server);
+    expect(server.visible).toBe(true);
+  });
+
+  it("skips the image path for a layer without a FeatureServer url", async () => {
+    mockCanImage.mockReturnValue(false);
+    const server = reserveServer();
+    await syncAgriLandLayers(viewWith([server]), "reserve", SCOPE);
+    expect(mockShowImage).not.toHaveBeenCalled();
+    expect(server.visible).toBe(true);
+  });
+
+  it("turning the overlay off, switching it or going republic hides the image layers", async () => {
+    const server = reserveServer();
+    const reserveImage = imageLayer("reserve");
+    const unusedImage = imageLayer("unused");
+    const unusedServer = fakeLayer({ url: "https://x/Agri_unused_land/FeatureServer/2", title: "agri unused land" });
+    const layers = [server, unusedServer, reserveImage, unusedImage];
+    await syncAgriLandLayers(viewWith(layers), null, SCOPE);
+    expect(reserveImage.visible).toBe(false);
+    expect(unusedImage.visible).toBe(false);
+
+    reserveImage.visible = true;
+    unusedImage.visible = true;
+    mockShowImage.mockResolvedValue(unusedImage);
+    await syncAgriLandLayers(viewWith(layers), "unused", SCOPE);
+    expect(reserveImage.visible).toBe(false);
+
+    unusedImage.visible = true;
+    await syncAgriLandLayers(viewWith(layers), "unused", { ...SCOPE, viloyat: "" });
+    expect(unusedImage.visible).toBe(false);
+  });
+
+  it("holdInactiveLandLayersHidden hides an image layer that is not switched on", () => {
+    const reserveImage = imageLayer("reserve");
+    holdInactiveLandLayersHidden(viewWith([reserveImage]), () => "unused");
+    expect(reserveImage.visible).toBe(false);
+  });
+
+  it("findMapLandLayer does not take an image layer for the land layer", async () => {
+    const image = { ...imageLayer("reserve"), type: "map-image", title: "agri reserve land" };
+    const out = await syncAgriLandLayers(viewWith([image]), "reserve", SCOPE).catch(() => null);
+    expect(out).toBeNull();
+    expect(mockShowImage).not.toHaveBeenCalled();
+  });
+
+  it("a stale sync shows nothing", async () => {
+    const server = reserveServer();
+    let release: () => void = () => undefined;
+    mockShowImage.mockImplementation(
+      async (o) => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return (o.isStale as () => boolean)() ? null : imageLayer("reserve");
+      },
+    );
+    const first = syncAgriLandLayers(viewWith([server]), "reserve", SCOPE);
+    for (let i = 0; i < 30; i += 1) await Promise.resolve();
+    mockShowImage.mockResolvedValue(imageLayer("reserve"));
+    await syncAgriLandLayers(viewWith([server]), "reserve", SCOPE);
+    release();
+    await expect(first).resolves.toBeNull();
+  });
+
+  it("waits for the selection zoom before asking for the image", async () => {
+    const server = reserveServer();
+    mockShowImage.mockResolvedValue(imageLayer("reserve"));
+    const view = { ...viewWith([server]), stationary: true } as unknown as __esri.MapView;
+    const originalRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback): number => { cb(0); return 0; }) as typeof requestAnimationFrame;
+    const done = beginAgriSelectionZoom();
+    const pending = syncAgriLandLayers(view, "reserve", SCOPE);
+    for (let i = 0; i < 30; i += 1) await Promise.resolve();
+    expect(mockShowImage).not.toHaveBeenCalled();
+    done();
+    await pending;
+    expect(mockShowImage).toHaveBeenCalled();
+    globalThis.requestAnimationFrame = originalRaf;
+  });
 });

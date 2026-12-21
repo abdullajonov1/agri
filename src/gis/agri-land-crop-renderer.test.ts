@@ -19,7 +19,9 @@ import { getAgriUnusedLandLayer } from "./agri-unused-land-data-source";
 import {
   applyLandCropRenderer,
   buildLandCropRenderer,
+  buildLandCropFieldRenderer,
   buildLandCropValueExpression,
+  getLandImageRenderer,
 } from "./agri-land-crop-renderer";
 
 const fields = [
@@ -112,5 +114,53 @@ describe("applyLandCropRenderer", () => {
     reserveRowsMock.mockResolvedValueOnce([]);
     await expect(applyLandCropRenderer(layer, "reserve", SCOPE)).resolves.toBe(false);
     expect(layer.renderer).toBe(own);
+  });
+});
+
+describe("buildLandCropFieldRenderer", () => {
+  it("is a plain field renderer on turi, without Arcade", () => {
+    const renderer = buildLandCropFieldRenderer({ fields }, ROWS);
+    expect(renderer?.type).toBe("unique-value");
+    expect(renderer?.field).toBe("Turi");
+    expect(renderer).not.toHaveProperty("valueExpression");
+  });
+
+  it("maps every turi and crop id value to its row colour", () => {
+    const renderer = buildLandCropFieldRenderer({ fields }, ROWS);
+    const colourOf = (value: string): unknown =>
+      renderer?.uniqueValueInfos.find((info) => info.value === value)?.symbol.outline.color;
+    expect(colourOf("Paxta")).toEqual([255, 255, 255, 1]);
+    expect(colourOf("paxta ")).toEqual([255, 255, 255, 1]);
+    expect(colourOf("Bug'doy")).toEqual([255, 204, 0, 1]);
+    expect(colourOf("6")).toEqual([255, 204, 0, 1]);
+    expect(renderer?.uniqueValueInfos.find((info) => info.value === "6")?.label).toBe("Bug'doy");
+  });
+
+  it("keeps the uncropped default symbol and label", () => {
+    const renderer = buildLandCropFieldRenderer({ fields }, ROWS);
+    expect(renderer?.defaultLabel).toBe("Ekinsiz");
+    expect(renderer?.defaultSymbol.color[3]).toBeLessThanOrEqual(0.1);
+  });
+
+  it("is null with no rows or no turi column", () => {
+    expect(buildLandCropFieldRenderer({ fields }, [])).toBeNull();
+    expect(buildLandCropFieldRenderer({ fields: [] }, ROWS)).toBeNull();
+  });
+});
+
+describe("getLandImageRenderer", () => {
+  beforeEach(() => {
+    (queryReserveCropRows as jest.Mock).mockReset().mockResolvedValue(ROWS);
+  });
+
+  it("builds the field renderer from the shared reserve rows", async () => {
+    const renderer = await getLandImageRenderer({ fields } as __esri.FeatureLayer, "reserve", SCOPE);
+    expect(renderer?.field).toBe("Turi");
+    expect(queryReserveCropRows).toHaveBeenCalledWith(SCOPE);
+  });
+
+  it("is null when a newer sync superseded it", async () => {
+    const layer = { fields } as __esri.FeatureLayer;
+    await expect(getLandImageRenderer(layer, "reserve", SCOPE, () => true)).resolves.toBeNull();
   });
 });
