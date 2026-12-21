@@ -24,7 +24,7 @@ describe("queryLandSnapshot", () => {
     const features = [{ attributes: {} }];
     const { layer, query } = serverLayer({ features, exceededTransferLimit: false }, { maxRecordCount: 1000 });
     const out = await queryLandSnapshot(layer, "yil = 2026", SR);
-    expect(out?.features).toBe(features);
+    expect(out).toEqual({ kind: "ok", features });
     expect(query).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenCalledWith({
       where: "yil = 2026",
@@ -49,22 +49,22 @@ describe("queryLandSnapshot", () => {
     expect(none.query.mock.calls[0][0].num).toBe(2000);
   });
 
-  it("returns null when the transfer limit was exceeded", async () => {
+  it("reports too-large when the transfer limit was exceeded", async () => {
     const { layer, query } = serverLayer({ features: [{}], exceededTransferLimit: true });
-    expect(await queryLandSnapshot(layer, "a=1", SR)).toBeNull();
+    expect(await queryLandSnapshot(layer, "a=1", SR)).toEqual({ kind: "too-large" });
     expect(query).toHaveBeenCalledTimes(1);
   });
 
-  it("returns null when the query throws", async () => {
+  it("reports failed when the query throws", async () => {
     const query = jest.fn(async () => { throw new Error("boom"); });
     const layer = { queryFeatures: query, sourceJSON: {} } as unknown as __esri.FeatureLayer;
-    expect(await queryLandSnapshot(layer, "a=1", SR)).toBeNull();
+    expect(await queryLandSnapshot(layer, "a=1", SR)).toEqual({ kind: "failed" });
   });
 
   it("does not query for an empty or no-match where", async () => {
     const { layer, query } = serverLayer({ features: [] });
-    expect(await queryLandSnapshot(layer, "", SR)).toBeNull();
-    expect(await queryLandSnapshot(layer, "1=0", SR)).toBeNull();
+    expect(await queryLandSnapshot(layer, "", SR)).toEqual({ kind: "failed" });
+    expect(await queryLandSnapshot(layer, "1=0", SR)).toEqual({ kind: "failed" });
     expect(query).not.toHaveBeenCalled();
   });
 });
