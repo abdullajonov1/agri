@@ -34,7 +34,7 @@ describe("queryLandSnapshot", () => {
       maxAllowableOffset: 1,
       resultType: "standard",
       orderByFields: ["objectid ASC"],
-      resultOffset: 0,
+      start: 0,
       num: 1000,
     });
   });
@@ -62,10 +62,10 @@ describe("queryLandSnapshot", () => {
 
   const paged = (sourceJSON: Record<string, unknown>, pages: Array<{ n: number; more: boolean }>) => {
     let call = 0;
-    const query = jest.fn(async (q: { resultOffset: number }) => {
+    const query = jest.fn(async (q: { start: number }) => {
       const page = pages[Math.min(call++, pages.length - 1)];
       return {
-        features: Array.from({ length: page.n }, (_, i) => ({ attributes: { objectid: q.resultOffset + i } })),
+        features: Array.from({ length: page.n }, (_, i) => ({ attributes: { objectid: q.start + i } })),
         exceededTransferLimit: page.more,
       };
     });
@@ -76,7 +76,7 @@ describe("queryLandSnapshot", () => {
     const { layer, query } = paged({ standardMaxRecordCount: 4000 }, [{ n: 4000, more: false }, { n: 3470, more: false }]);
     const out = await queryLandSnapshot(layer, "a=1", SR, 7470);
     expect(query).toHaveBeenCalledTimes(2);
-    expect(query.mock.calls.map((c) => c[0].resultOffset)).toEqual([0, 4000]);
+    expect(query.mock.calls.map((c) => c[0].start)).toEqual([0, 4000]);
     expect(out.kind).toBe("ok");
   });
 
@@ -104,8 +104,8 @@ describe("queryLandSnapshot", () => {
   });
 
   it("fails as a whole when one page fails", async () => {
-    const query = jest.fn(async (q: { resultOffset: number }) => {
-      if (q.resultOffset > 0) throw new Error("boom");
+    const query = jest.fn(async (q: { start: number }) => {
+      if (q.start > 0) throw new Error("boom");
       return { features: [], exceededTransferLimit: false };
     });
     const layer = { queryFeatures: query, sourceJSON: { standardMaxRecordCount: 100 } } as unknown as __esri.FeatureLayer;
@@ -167,5 +167,23 @@ describe("createLandSnapshotLayer", () => {
     expect(layer.fields).toEqual([copy]);
     expect((layer.fields as unknown[])[0]).toBe(copy);
     expect(layer.fields).not.toBe(server.fields);
+  });
+});
+
+describe("queryLandSnapshot paging guard", () => {
+  it("stops after page 2 when the server ignores the page offset (seen live)", async () => {
+    const SR_ = { wkid: 102100 } as unknown as __esri.SpatialReference;
+    const query = jest.fn(async () => ({
+      features: Array.from({ length: 3 }, (_, i) => ({ attributes: { objectid: i } })),
+      exceededTransferLimit: true,
+    }));
+    const layer = {
+      objectIdField: "objectid",
+      sourceJSON: { standardMaxRecordCount: 3 },
+      queryFeatures: query,
+    } as unknown as __esri.FeatureLayer;
+    const result = await queryLandSnapshot(layer, "1=1", SR_);
+    expect(result.kind).toBe("failed");
+    expect(query).toHaveBeenCalledTimes(2);
   });
 });

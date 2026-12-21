@@ -671,7 +671,7 @@ describe("syncAgriLandLayers snapshot", () => {
     const { q, view } = setup();
     q.sourceJSON = { standardMaxRecordCount: 4000 };
     await syncAgriLandLayers(view, "reserve", SCOPE);
-    const offsets = q.queryFeatures.mock.calls.map((c) => c[0].resultOffset);
+    const offsets = q.queryFeatures.mock.calls.map((c) => c[0].start);
     expect(offsets).toEqual([0, 4000]);
   });
 
