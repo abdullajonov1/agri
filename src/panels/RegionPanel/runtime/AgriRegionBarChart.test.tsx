@@ -60,6 +60,30 @@ describe("AgriRegionBarChart", () => {
     expect(rows[1].className).toContain("--dimmed");
   });
 
+  test("highlights the bar when the selection uses another apostrophe form", () => {
+    // Live: Pastdarg'om, Qo'shrabot, Bulung'ur, Kattaqo'rg'on were never highlighted.
+    const { container } = render(
+      <AgriRegionBarChart
+        data={[{ name: "Pastdarg\u2018om", maydon: 60 }, { name: "Urgut", maydon: 27 }]}
+        chartAreaHeight={200}
+        chartBarGap={6}
+        chartTrackRightInset={0}
+        nameColumnWidth={90}
+        chartAxisMax={60}
+        unitLabel="ga"
+        selectedRegion="Pastdarg'om"
+        viewKey="t"
+        formatNumber={(v) => String(v)}
+        onRowClick={jest.fn()}
+        onRowPointerEnter={jest.fn()}
+        onRowPointerMove={jest.fn()}
+      />,
+    );
+    const rows = container.querySelectorAll("button");
+    expect(rows[0].className).toContain("--selected");
+    expect(rows[1].className).toContain("--dimmed");
+  });
+
   test("starts bars collapsed and runs the staggered grow timers", () => {
     const { container } = renderChart();
     const wrap = container.querySelector(".agri-region-bar-chart__fill-wrap") as HTMLElement;

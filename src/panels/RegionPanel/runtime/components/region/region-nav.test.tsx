@@ -81,6 +81,17 @@ describe("handleRegionSelectionClick", () => {
     expect(host.state.selectedRegion).toBe("Asaka");
   });
 
+  it("deselects when the stored selection uses another apostrophe form", () => {
+    const host = makeStubHost({
+      currentView: "tuman",
+      selectedViloyatForDrillDown: "Samarqand",
+      selectedRegion: "Pastdarg'om",
+    });
+    click(host, "Pastdarg\u2018om");
+    expect(host.state.selectedRegion).toBeNull();
+    expect(lastNotify(host)).toEqual([{ tuman: "", viloyat: "Samarqand" }, 1]);
+  });
+
   it("deselects a tuman but keeps the drilled viloyat", () => {
     const host = makeStubHost({
       currentView: "tuman",
