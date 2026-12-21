@@ -169,6 +169,22 @@ describe("onViewClick", () => {
     expect(s.host.state.selectedOID).toBe(11);
   });
 
+  test("MapImage land sublayer point-query hit opens the popup using the detached layer's objectid field", async () => {
+    const sublayer = { url: "https://svc/Agri_reserve_land/MapServer/1", title: "agri reserve land", loaded: true };
+    const detached = { objectIdField: "objectid", fields: [{ name: "objectid", type: "oid" }] };
+    const landHit = asGraphic({ attributes: { objectid: 5, uniqueid: "{land1}", turi: 1, crop_id: 3 }, geometry });
+    const s = setup({
+      resolveClickFeatureAt: jest.fn(() => Promise.resolve({ graphic: landHit, queryHitLayer: asLayer(sublayer) })),
+      getDetachedQueryLayer: jest.fn(() => Promise.resolve(detached as unknown as __esri.FeatureLayer)),
+    });
+    await onViewClick(s.host, ev);
+    expect(s.host.queryFeatureByObjectIdCached).not.toHaveBeenCalled();
+    expect(s.host.state.showPopup).toBe(true);
+    expect(s.host.state.objectIdField).toBe("objectid");
+    expect(s.host.state.selectedOID).toBe(5);
+    expect(s.host.state.selectedAttrs).toMatchObject({ uniqueid: "{land1}", turi: 1, crop_id: 3 });
+  });
+
   test("hitTest graphic still runs the objectid query", async () => {
     const s = setup();
     await onViewClick(s.host, ev);
