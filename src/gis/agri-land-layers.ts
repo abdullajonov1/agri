@@ -20,6 +20,13 @@ import type { AgriLandOverlay } from "../store/agri-land-overlay-store";
 import { collectRegionYearLeafLayers } from "./feature-layer/lookup/lookup-region-year";
 import type { AgriMapLike } from "./agri-layer-types";
 import { whenAgriSelectionZoomSettled } from "./agri-map-zoom-signal";
+import { getLandImageRenderer } from "./agri-land-crop-renderer";
+import {
+  canShowLandImage,
+  hideLandImageLayers,
+  isLandImageLayer,
+  showLandImageLayer,
+} from "./agri-land-image-layer";
 import { agroV5Log } from "./agri-debug-log";
 import { isAgriCacheOn, onCacheOffReset } from "../shared/agri-cache-switch";
 import {
@@ -233,7 +240,7 @@ function findMapLandLayer(map: __esri.Map, overlay: AgriLandOverlay): __esri.Fea
   const { service, title } = LAND_LAYERS[overlay];
   const layers = (map.allLayers?.toArray?.() || []) as __esri.FeatureLayer[];
   const hit = layers.find((layer) => {
-    if (isSnapshotLayer(layer)) return false;
+    if (isSnapshotLayer(layer) || isLandImageLayer(layer)) return false;
     if (String(layer?.type || "").toLowerCase() !== "feature") return false;
     return (
       String(layer.url || "").toLowerCase().includes(service) ||
@@ -301,6 +308,7 @@ function hideInactiveLandLayers(map: __esri.Map, active: AgriLandOverlay | null)
     if (layer && layer.visible) layer.visible = false;
   }
   hideSnapshotLayers(map, active);
+  hideLandImageLayers(map, active);
 }
 
 /**
@@ -442,7 +450,7 @@ export async function syncAgriLandLayers(
    * keeps the layer's own renderer; `isStale` is true once a newer sync began.
    */
   beforeShow?: (layer: __esri.FeatureLayer, isStale: () => boolean) => Promise<unknown>,
-): Promise<__esri.FeatureLayer | null> {
+): Promise<__esri.FeatureLayer | __esri.MapImageLayer | null> {
   const sync = ++latestSync;
   const map = view.map;
   if (!map) return null;
@@ -468,6 +476,7 @@ export async function syncAgriLandLayers(
     if (layer) layer.visible = false;
     const snap = findSnapshotLayer(map, active);
     if (snap) snap.visible = false;
+    hideLandImageLayers(map, null);
     return null;
   }
 
@@ -487,6 +496,13 @@ export async function syncAgriLandLayers(
   const crop = active === "reserve" ? reserveCropWhere.trim() : "";
   // Not assigned yet: a tiled layer must not refetch for a filter it may never show.
   const effectiveWhere = !where ? "1=0" : crop ? `(${where}) AND (${crop})` : where;
+  if (where) {
+    const image = await showImagePath(
+      view, active, layer, effectiveWhere, Boolean(beforeShow), scope, () => sync !== latestSync,
+    );
+    if (image) return image;
+    if (sync !== latestSync) return null;
+  }
   if (where && beforeShow) {
     const isStale = (): boolean => sync !== latestSync;
     try {
@@ -508,10 +524,63 @@ export async function syncAgriLandLayers(
   layer.definitionExpression = effectiveWhere;
   const stale = findSnapshotLayer(map, active);
   if (stale) stale.visible = false;
+  hideLandImageLayers(map, null);
   await waitUntilViewStops(view);
   if (sync !== latestSync) return null;
   layer.visible = true;
   return where ? layer : null;
+}
+
+/** Crop colours for the picture: a failure keeps the service's own drawing. */
+async function landImageRenderer(
+  layer: __esri.FeatureLayer,
+  overlay: AgriLandOverlay,
+  scope: AgriLandScope,
+  isStale: () => boolean,
+): Promise<unknown> {
+  try {
+    return await getLandImageRenderer(layer, overlay, scope, isStale);
+  } catch (error: unknown) {
+    agroV5Log("land-layers:image-colours-failed", { overlay, reason: error instanceof Error ? error.message : "colours failed" }, "map");
+    return null;
+  }
+}
+
+/**
+ * Draw the selection as a server picture (one request, no polygon download).
+ * Null: not possible or superseded — the caller runs the snapshot / tiled path.
+ */
+async function showImagePath(
+  view: __esri.MapView,
+  overlay: AgriLandOverlay,
+  serverLayer: __esri.FeatureLayer,
+  where: string,
+  colourByCrop: boolean,
+  scope: AgriLandScope,
+  isStale: () => boolean,
+): Promise<__esri.MapImageLayer | null> {
+  if (!canShowLandImage(String(serverLayer.url || ""))) return null;
+  const map = view.map as __esri.Map;
+  // The tiled layer is only kept for its fields; the picture replaces it.
+  serverLayer.visible = false;
+  const snap = findSnapshotLayer(map, overlay);
+  if (snap) snap.visible = false;
+  await waitUntilViewStops(view);
+  if (isStale()) return null;
+  const renderer =
+    colourByCrop && overlay === "reserve"
+      ? await landImageRenderer(serverLayer, overlay, scope, isStale)
+      : null;
+  if (isStale()) return null;
+  return showLandImageLayer({
+    view,
+    overlay,
+    serverLayer,
+    collection: landLayerCollection(map, serverLayer),
+    where,
+    renderer,
+    isStale,
+  });
 }
 
 const tooLargeSelections = new Set<string>();

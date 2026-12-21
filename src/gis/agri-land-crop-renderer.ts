@@ -133,6 +133,44 @@ export function buildLandCropRenderer(
   };
 }
 
+export interface LandCropFieldRendererJson {
+  type: "unique-value";
+  field: string;
+  defaultSymbol: CropFillSymbolJson;
+  defaultLabel: string;
+  uniqueValueInfos: Array<{ value: string; label: string; symbol: CropFillSymbolJson }>;
+}
+
+/**
+ * Same colours as `buildLandCropRenderer`, but keyed on the raw `turi` value
+ * (no Arcade): a server-drawn map image cannot run Arcade. `turi` and `crop_id`
+ * carry the same crop text, so every known value of a row maps to its symbol.
+ */
+export function buildLandCropFieldRenderer(
+  layer: LayerFields,
+  rows: readonly ReserveCropRow[],
+): LandCropFieldRendererJson | null {
+  const field = fieldName(layer, "turi");
+  if (!rows.length || !field) return null;
+  const colors = resolveCropColors(rows.map((row) => row.crop));
+  const seen = new Set<string>();
+  const uniqueValueInfos: LandCropFieldRendererJson["uniqueValueInfos"] = [];
+  rows.forEach((row, index) => {
+    for (const value of [...row.match.turi, ...row.match.cropIds]) {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      uniqueValueInfos.push({ value, label: row.crop, symbol: landCropSymbol(colors[index]) });
+    }
+  });
+  return {
+    type: "unique-value",
+    field,
+    defaultSymbol: uncroppedLandSymbol(),
+    defaultLabel: "Ekinsiz",
+    uniqueValueInfos,
+  };
+}
+
 async function queryOverlayCropRows(
   overlay: AgriLandOverlay,
   scope: AgriLandScope,
@@ -161,4 +199,20 @@ export async function applyLandCropRenderer(
   if (!renderer) return false;
   layer.renderer = renderer as unknown as __esri.Renderer;
   return true;
+}
+
+/**
+ * Colour renderer for the server-drawn land image of `overlay`, from the same
+ * shared rows as `applyLandCropRenderer` (no new query). Null keeps the
+ * service's own drawing (no rows / no crop column / superseded).
+ */
+export async function getLandImageRenderer(
+  layer: __esri.FeatureLayer,
+  overlay: AgriLandOverlay,
+  scope: AgriLandScope,
+  isStale: () => boolean = () => false,
+): Promise<LandCropFieldRendererJson | null> {
+  const rows = await queryOverlayCropRows(overlay, scope);
+  if (isStale()) return null;
+  return buildLandCropFieldRenderer(layer, rows);
 }
