@@ -559,7 +559,7 @@ async function showImagePath(
   scope: AgriLandScope,
   isStale: () => boolean,
 ): Promise<__esri.MapImageLayer | null> {
-  if (!canShowLandImage(String(serverLayer.url || ""))) return null;
+  if (!canShowLandImage(String(serverLayer.url || ""), serverLayer.layerId)) return null;
   const map = view.map as __esri.Map;
   // The tiled layer is only kept for its fields; the picture replaces it.
   serverLayer.visible = false;

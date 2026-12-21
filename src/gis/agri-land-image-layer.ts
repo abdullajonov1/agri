@@ -10,6 +10,8 @@ import { agroV5Log } from "./agri-debug-log";
 export const LAND_IMAGE_ID_PREFIX = "agri-land-image-";
 
 const FEATURE_SERVER_RE = /^(.*)\/FeatureServer\/(\d+)(?:[?#].*)?$/i;
+/** WebMap land layers: url ends at the service, the layer number is `layerId` (seen live). */
+const FEATURE_SERVICE_RE = /^(.*)\/FeatureServer\/?(?:[?#].*)?$/i;
 const OVERLAYS: AgriLandOverlay[] = ["reserve", "unused"];
 
 export interface LandImageSource {
@@ -17,15 +19,21 @@ export interface LandImageSource {
   sublayerId: number;
 }
 
-/** `.../FeatureServer/<n>` -> `.../MapServer` and sublayer `<n>`; null otherwise. */
-export function landImageUrl(featureUrl: string): LandImageSource | null {
-  const match = FEATURE_SERVER_RE.exec(String(featureUrl || "").trim());
-  if (!match) return null;
-  return { url: `${match[1]}/MapServer`, sublayerId: Number(match[2]) };
+/**
+ * `.../FeatureServer/<n>` (or `.../FeatureServer` plus `layerId`) ->
+ * `.../MapServer` and sublayer `<n>`; null otherwise.
+ */
+export function landImageUrl(featureUrl: string, layerId?: number | null): LandImageSource | null {
+  const url = String(featureUrl || "").trim();
+  const match = FEATURE_SERVER_RE.exec(url);
+  if (match) return { url: `${match[1]}/MapServer`, sublayerId: Number(match[2]) };
+  const service = FEATURE_SERVICE_RE.exec(url);
+  if (!service || typeof layerId !== "number" || !Number.isInteger(layerId) || layerId < 0) return null;
+  return { url: `${service[1]}/MapServer`, sublayerId: layerId };
 }
 
-export function canShowLandImage(featureUrl: string): boolean {
-  return landImageUrl(featureUrl) !== null;
+export function canShowLandImage(featureUrl: string, layerId?: number | null): boolean {
+  return landImageUrl(featureUrl, layerId) !== null;
 }
 
 export function isLandImageLayer(layer: unknown): boolean {
@@ -118,7 +126,7 @@ export async function showLandImageLayer(options: ShowLandImageOptions): Promise
   const { view, overlay, serverLayer, collection, where, renderer } = options;
   const isStale = options.isStale ?? ((): boolean => false);
   const map = view.map as __esri.Map;
-  const source = landImageUrl(serverLayer.url);
+  const source = landImageUrl(serverLayer.url, serverLayer.layerId);
   if (!source || !collection) return null;
 
   if (isStale()) return null;
