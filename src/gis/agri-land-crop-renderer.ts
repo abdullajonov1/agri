@@ -141,6 +141,28 @@ export interface LandCropFieldRendererJson {
   uniqueValueInfos: Array<{ value: string; label: string; symbol: CropFillSymbolJson }>;
 }
 
+/** Red used for unused land so it reads clearly on the satellite basemap. */
+export const UNUSED_LAND_COLOR = "#E53935";
+
+export interface UnusedLandRendererJson {
+  type: "simple";
+  symbol: CropFillSymbolJson;
+  label: string;
+}
+
+/** One red symbol for the whole unused overlay: it has no crop column to colour by. */
+function unusedLandRenderer(): UnusedLandRendererJson {
+  return {
+    type: "simple",
+    symbol: {
+      type: "simple-fill",
+      color: hexToRgba(UNUSED_LAND_COLOR, 0.35),
+      outline: { color: hexToRgba(UNUSED_LAND_COLOR, 1), width: 1.5 },
+    },
+    label: "Foydalanilmagan yer",
+  };
+}
+
 /**
  * Same colours as `buildLandCropRenderer`, but keyed on the raw `turi` value
  * (no Arcade): a server-drawn map image cannot run Arcade. `turi` and `crop_id`
@@ -193,6 +215,10 @@ export async function applyLandCropRenderer(
   scope: AgriLandScope,
   isStale: () => boolean = () => false,
 ): Promise<boolean> {
+  if (overlay === "unused") {
+    layer.renderer = unusedLandRenderer() as unknown as __esri.Renderer;
+    return true;
+  }
   const rows = await queryOverlayCropRows(overlay, scope);
   if (isStale()) return false;
   const renderer = buildLandCropRenderer(layer, rows);
@@ -203,15 +229,17 @@ export async function applyLandCropRenderer(
 
 /**
  * Colour renderer for the server-drawn land image of `overlay`, from the same
- * shared rows as `applyLandCropRenderer` (no new query). Null keeps the
- * service's own drawing (no rows / no crop column / superseded).
+ * shared rows as `applyLandCropRenderer` (no new query). Unused land gets the
+ * red symbol without any query. Null keeps the service's own drawing (no rows /
+ * no crop column / superseded).
  */
 export async function getLandImageRenderer(
   layer: __esri.FeatureLayer,
   overlay: AgriLandOverlay,
   scope: AgriLandScope,
   isStale: () => boolean = () => false,
-): Promise<LandCropFieldRendererJson | null> {
+): Promise<LandCropFieldRendererJson | UnusedLandRendererJson | null> {
+  if (overlay === "unused") return unusedLandRenderer();
   const rows = await queryOverlayCropRows(overlay, scope);
   if (isStale()) return null;
   return buildLandCropFieldRenderer(layer, rows);
