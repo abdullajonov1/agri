@@ -2,6 +2,7 @@ import { React } from "jimu-core";
 import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useAnimatedNumber } from "./useAnimatedNumber";
+import { isSameRegionName } from "./region-name-match";
 import "./AgriRegionBarChart.css";
 
 const BAR_ANIMATION_MS = 650;
@@ -185,7 +186,7 @@ export function AgriRegionBarChart({
       }}
     >
       {data.map((item, index) => {
-        const selected = selectedRegion === item.name;
+        const selected = isSameRegionName(selectedRegion, item.name);
         const percent =
           chartAxisMax > 0 ? (item.maydon / chartAxisMax) * 100 : 0;
         const rowCount = Math.max(data.length, 1);

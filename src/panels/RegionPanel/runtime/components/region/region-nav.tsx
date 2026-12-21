@@ -2,6 +2,7 @@ import type { RegionWidgetHost } from "../../region-host";
 import type { RegionalDataItem } from "../../widget";
 import { React } from "jimu-core";
 import { regionLog as regionLogFn } from "../../region-log";
+import { isSameRegionName } from "../../region-name-match";
 
 /** Recharts passes either the row itself or `{ payload: row }`. */
 type ChartRowPayload = { payload?: unknown } | null | undefined;
@@ -52,7 +53,7 @@ export const handleRegionSelectionClick = (host: RegionWidgetHost, data: { name?
       ? canonicalDistrictName({ name: item.name, code: item.code })
       : item.name;
 
-  if (regionName === host.state.selectedRegion) {
+  if (isSameRegionName(regionName, host.state.selectedRegion)) {
     // Deselect (toggle off) — works in both views:
     //  • TUMAN view: clear the tuman, keep the drilled viloyat.
     //  • VILOYAT view: clear the viloyat entirely (back to whole country).
