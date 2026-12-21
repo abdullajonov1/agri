@@ -13,7 +13,9 @@ jest.mock("../shared/agri-access-config", () => ({
 }));
 
 const mockShapeCount = jest.fn(async (): Promise<number | null> => null);
+const mockLandScope = jest.fn(async (..._a: unknown[]): Promise<unknown> => null);
 jest.mock("../data/agri-land-facts", () => ({
+  getLandScope: (...args: unknown[]): Promise<unknown> => mockLandScope(...args),
   getLandShapeCount: (...args: unknown[]): Promise<number | null> =>
     (mockShapeCount as unknown as (...a: unknown[]) => Promise<number | null>)(...args),
 }));
@@ -41,6 +43,7 @@ import {
 
 beforeEach(() => {
   forgetTooLargeLandSelections();
+  mockLandScope.mockReset().mockResolvedValue(null);
   const unavailable = async (): Promise<never> => { throw new Error("no query layer"); };
   mockReserveQuery.mockReset().mockImplementation(unavailable);
   mockUnusedQuery.mockReset().mockImplementation(unavailable);
@@ -134,9 +137,72 @@ describe("buildLandLayerWhere", () => {
     expect(buildLandLayerWhere({ fields: noTuman }, { ...SCOPE, tuman: "Guliston" })).toContain("1=0");
   });
 
+  describe("with region/district codes", () => {
+    const regionFields = (type: string): __esri.Field[] => [
+      { name: "yil", type: "string" },
+      { name: "viloyat", type: "string" },
+      { name: "region", type },
+    ] as __esri.Field[];
+    const NAME_SCOPE = { ...SCOPE, viloyat: "Qoraqalpog'iston Respublikasi" };
+
+    it("uses a numeric region code instead of the viloyat name", () => {
+      const where = buildLandLayerWhere({ fields: regionFields("integer") }, NAME_SCOPE, { region: 1735, district: null });
+      expect(where).toContain("region = 1735");
+      expect(where).not.toContain("viloyat");
+    });
+
+    it("quotes the region code for a text field", () => {
+      const where = buildLandLayerWhere({ fields: regionFields("string") }, NAME_SCOPE, { region: 1735, district: null });
+      expect(where).toContain("region = '1735'");
+      expect(where).not.toContain("viloyat");
+    });
+
+    it("uses the district code instead of the tuman name", () => {
+      const fields = [...regionFields("integer"), { name: "tuman", type: "string" }, { name: "district", type: "integer" }] as __esri.Field[];
+      const where = buildLandLayerWhere({ fields }, { ...NAME_SCOPE, tuman: "Nukus" }, { region: 1735, district: 1735401 });
+      expect(where).toContain("district = 1735401");
+      expect(where).not.toContain("Nukus");
+    });
+
+    it("keeps names for a layer without a region field", () => {
+      const where = buildLandLayerWhere({ fields: textFields }, SCOPE, { region: 1735, district: null });
+      expect(where).toContain("Sirdaryo");
+      expect(where).not.toContain("region");
+    });
+  });
+
   it("is empty until the layer has a year column and a year is chosen", () => {
     expect(buildLandLayerWhere({ fields: textFields }, { ...SCOPE, yil: "" })).toBe("");
     expect(buildLandLayerWhere({ fields: [] }, SCOPE)).toBe("");
+  });
+});
+
+describe("syncAgriLandLayers codes", () => {
+  const withRegion = (): FakeLayer => fakeLayer({
+    url: "https://x/Agriculture/Agri_reserve_land/FeatureServer/1",
+    fields: [{ name: "yil", type: "string" }, { name: "viloyat", type: "string" }, { name: "region", type: "integer" }] as __esri.Field[],
+  });
+
+  it("filters by the codes from getLandScope", async () => {
+    mockLandScope.mockResolvedValue({ year: "2026", region: 1735, district: null, turlar: [] });
+    const r = withRegion();
+    await syncAgriLandLayers(viewOf([r]), "reserve", SCOPE);
+    expect(r.definitionExpression).toContain("region = 1735");
+    expect(r.definitionExpression).not.toContain("viloyat");
+    expect(mockLandScope).toHaveBeenCalledWith(expect.objectContaining({ yil: "2026", viloyat: "Sirdaryo viloyati" }));
+  });
+
+  it("falls back to names when codes are unknown", async () => {
+    const r = withRegion();
+    await syncAgriLandLayers(viewOf([r]), "reserve", SCOPE);
+    expect(r.definitionExpression).toContain("Sirdaryo");
+  });
+
+  it("falls back to names when resolving the codes fails", async () => {
+    mockLandScope.mockRejectedValue(new Error("bootstrap failed"));
+    const r = withRegion();
+    await syncAgriLandLayers(viewOf([r]), "reserve", SCOPE);
+    expect(r.definitionExpression).toContain("Sirdaryo");
   });
 });
 
