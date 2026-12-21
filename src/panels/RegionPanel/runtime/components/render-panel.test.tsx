@@ -164,4 +164,44 @@ describe("RegionPanel render", () => {
     expect(card.className).toContain("agri-v11-region-dark");
     expect(card.getAttribute("data-region-size")).toBe("lg");
   });
+  it("labels a city-code row '<base> shahri' and keeps the tuman row unchanged", () => {
+    const { container, host } = mount({
+      currentView: "tuman",
+      selectedViloyatForDrillDown: "Samarqand viloyati",
+      sortMode: "value_desc",
+      regionalData: {
+        viloyatlar: [],
+        tumanlar: [
+          { name: "Kattaqo\u2018rg\u2018on tumani", maydon: 64453, code: 1718215 },
+          { name: "Kattaqo\u2018rg\u2018on", maydon: 84, code: 1718406 },
+        ],
+        totalArea: 64537,
+      } as AgriRegionState["regionalData"],
+    }, { getEffectiveDisplayCount: () => 0 });
+    const rows = Array.from(container.querySelectorAll(".agri-v11-regional-stats-chart-scroll button")).map(
+      (b) => b.textContent ?? "",
+    );
+    expect(rows[0]).toContain("Kattaqo\u2018rg\u2018on|uz_lat|district");
+    expect(rows[0]).not.toContain("shahri");
+    expect(rows[1]).toContain("Kattaqo\u2018rg\u2018on shahri|uz_lat|district");
+    fireEvent.click(container.querySelectorAll(".agri-v11-regional-stats-chart-scroll button")[1]);
+    expect(host.handleBarRowClick).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Kattaqo\u2018rg\u2018on shahri", code: 1718406 }),
+    );
+  });
+
+  it("passes the suffixed city name to the translator in ru and en", () => {
+    for (const language of ["ru", "en"] as const) {
+      const { container } = mount({
+        currentView: "tuman",
+        language,
+        regionalData: {
+          viloyatlar: [],
+          tumanlar: [{ name: "Kattaqo\u2018rg\u2018on", maydon: 84, code: 1718406 }],
+          totalArea: 84,
+        } as AgriRegionState["regionalData"],
+      }, { getEffectiveDisplayCount: () => 0 });
+      expect(container.textContent).toContain(`Kattaqo\u2018rg\u2018on shahri|${language}|district`);
+    }
+  });
 });

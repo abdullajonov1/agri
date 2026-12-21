@@ -59,6 +59,22 @@ describe("handleRegionSelectionClick", () => {
     expect(host.state.selectedRegion).toBe("Asaka");
   });
 
+  it("notifies the canonical city name when a city-code row is clicked", () => {
+    const host = makeStubHost({ currentView: "tuman", selectedViloyatForDrillDown: "Samarqand viloyati" });
+    handleRegionSelectionClick(host, { payload: { name: "Kattaqo\u2018rg\u2018on", maydon: 84, code: 1718406 } as RegionalDataItem });
+    expect(lastNotify(host)).toEqual([
+      { viloyat: "Samarqand viloyati", tuman: "Kattaqo\u2018rg\u2018on shahri" },
+      1,
+    ]);
+    expect(host.state.selectedRegion).toBe("Kattaqo\u2018rg\u2018on shahri");
+  });
+
+  it("keeps the tuman name for tuman-code rows", () => {
+    const host = makeStubHost({ currentView: "tuman", selectedViloyatForDrillDown: "Samarqand viloyati" });
+    handleRegionSelectionClick(host, { payload: { name: "Kattaqo\u2018rg\u2018on tumani", maydon: 5, code: 1718215 } as RegionalDataItem });
+    expect(host.state.selectedRegion).toBe("Kattaqo\u2018rg\u2018on tumani");
+  });
+
   it("uses the payload row when recharts passes { payload }", () => {
     const host = makeStubHost({ currentView: "tuman", selectedViloyatForDrillDown: "A" });
     handleRegionSelectionClick(host, { payload: { name: "Asaka", maydon: 1 } });

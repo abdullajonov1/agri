@@ -376,6 +376,25 @@ describe("fetchRegionalData", () => {
     });
   });
 
+  it("attaches the district code to tuman rows from the fact rows", async () => {
+    const factRows = [
+      { tuman: "Kattaqo\u2018rg\u2018on tumani", district: 1718215, ha: 64453 },
+      { tuman: "Kattaqo\u2018rg\u2018on", district: 1718406, ha: 80 },
+      { tuman: "Kattaqo\u2018rg\u2018on shahri", district: 1718406, ha: 4 },
+    ];
+    mockGetTableStats.mockResolvedValue({ rows: factRows });
+    mockSelectRows.mockReturnValue({
+      totalArea: 64537,
+      rows: [
+        { name: "Kattaqo\u2018rg\u2018on tumani", maydon: 64453 },
+        { name: "Kattaqo\u2018rg\u2018on", maydon: 84 },
+      ],
+    });
+    const h = withHost({ lockedViloyat: "L" });
+    await fetchRegionalData(h);
+    expect(h.state.regionalData.tumanlar.map((r) => (r as { code?: number }).code)).toEqual([1718215, 1718406]);
+  });
+
   it("falls back to the layer query when facts are unavailable", async () => {
     const h = withHost();
     await fetchRegionalData(h);
