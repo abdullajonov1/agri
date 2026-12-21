@@ -9,6 +9,7 @@ import AgriChartLoader from "../../../../shared/AgriChartLoader";
 import { Button } from "jimu-ui";
 import { agriNoDataLabel } from "../../../../shared/agriNoDataLabel";
 import { AgriRegionBarChart } from "../AgriRegionBarChart";
+import { canonicalDistrictName, type CodedRegionalItem } from "./region/region-nav";
 import { translateAgriPlaceForDisplay } from "../../../../shared/agri-place-display";
 
 function translateForDisplay(
@@ -47,7 +48,12 @@ export function render(host: RegionWidgetHost) {
       : regionalData.tumanlar;
 
   // Build display names first so alpha sort is stable and matches UI language.
-  const chartDataBase = [...currentData].map((r) => {
+  const chartDataBase = [...(currentData as CodedRegionalItem[])].map((row) => {
+    // City rows (code 4xx) read and select as '<base> shahri', not as the tuman.
+    const r =
+      currentView === "viloyat"
+        ? row
+        : { ...row, name: canonicalDistrictName(row) };
     const displayBase = r.name.replace(
       currentView === "viloyat" ? /\s*viloyat(?:i)?$/i : /\s*tumani$/i,
       "",

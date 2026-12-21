@@ -11,6 +11,7 @@ import { getRegionGroupFeaturesCached } from "../../../../../data/agri-stats-sto
 import { resolveRegionAggregateView, applyRegionRowPercentages } from "../../../../../data/agri-dashboard-pack-apply";
 import { getTableStats } from "../../../../../data/agri-table-facts";
 import { selectRegionRows } from "../../../../../data/agri-table-facts-select";
+import type { TableFactRow } from "../../../../../data/agri-table-facts-select";
 import type { AgriStatFeature } from "../../../../../data/agri-stats-store";
 import { getLandFacts, getLandScope, selectLandRegionRows } from "../../../../../data/agri-land-facts";
 import { getAgriDashboardBootstrap } from "../../../../../data/agri-bootstrap";
@@ -207,6 +208,24 @@ export const queryAggregates = async (host: RegionWidgetHost, groupField: string
 
   return regionAccumulatorToSortedRows(acc) as RegionalDataItem[];
 };
+/** Tag district rows with their numeric code (largest-area spelling wins per name). */
+const attachDistrictCodes = (
+  rows: readonly RegionalDataItem[],
+  facts: readonly Partial<TableFactRow>[],
+): RegionalDataItem[] => {
+  const best = new Map<string, { code: number; ha: number }>();
+  for (const f of facts) {
+    if (typeof f.tuman !== "string" || typeof f.district !== "number") continue;
+    const ha = f.ha ?? 0;
+    const cur = best.get(f.tuman);
+    if (!cur || ha > cur.ha) best.set(f.tuman, { code: f.district, ha });
+  }
+  return rows.map((r) => {
+    const hit = best.get(r.name);
+    return hit ? { ...r, code: hit.code } : r;
+  });
+};
+
 type RegionPick = { rows: RegionalDataItem[]; totalArea: number };
 
 /** Reserve bars from the shared reserve land facts; null when they cannot answer. */
@@ -289,7 +308,10 @@ export const fetchRegionalData = async (host: RegionWidgetHost) => {
       if (!isCurrent()) return;
       if (stats) {
         const picked = selectRegionRows(stats.rows, effectiveView);
-        rows = picked.rows;
+        rows =
+          effectiveView === "tuman"
+            ? attachDistrictCodes(picked.rows, stats.rows)
+            : picked.rows;
         packTotalArea = picked.totalArea;
       }
     } else {

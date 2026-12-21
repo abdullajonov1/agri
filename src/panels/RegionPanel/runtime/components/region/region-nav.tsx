@@ -13,7 +13,20 @@ interface ClientPointSource {
   clientY?: unknown;
 }
 
-export const handleRegionSelectionClick = (host: RegionWidgetHost, data: { name?: string; payload?: RegionalDataItem & { name?: string } }, _index?: number, _e?: React.MouseEvent<SVGPathElement, MouseEvent>): void => {
+/** A row optionally carrying its numeric district code. */
+export type CodedRegionalItem = RegionalDataItem & { code?: number };
+
+/** Uzbek SOATO: 7-digit district codes whose 5th digit is 4 are cities (shahar). */
+export const isCityDistrictCode = (code: number | null | undefined): boolean =>
+  typeof code === "number" && /^\d{7}$/.test(String(code)) && String(code)[4] === "4";
+
+/** Name used for display and selection: city rows without the suffix get ' shahri'. */
+export const canonicalDistrictName = (item: { name: string; code?: number }): string =>
+  isCityDistrictCode(item.code) && !/\s+shahri$/i.test(item.name)
+    ? `${item.name} shahri`
+    : item.name;
+
+export const handleRegionSelectionClick = (host: RegionWidgetHost, data: { name?: string; payload?: CodedRegionalItem }, _index?: number, _e?: React.MouseEvent<SVGPathElement, MouseEvent>): void => {
   const item =
     data?.payload && typeof data.payload === "object"
       ? data.payload
@@ -34,7 +47,10 @@ export const handleRegionSelectionClick = (host: RegionWidgetHost, data: { name?
     return;
   }
 
-  const regionName = item.name;
+  const regionName =
+    host.state.currentView === "tuman" && "code" in item
+      ? canonicalDistrictName({ name: item.name, code: item.code })
+      : item.name;
 
   if (regionName === host.state.selectedRegion) {
     // Deselect (toggle off) — works in both views:
