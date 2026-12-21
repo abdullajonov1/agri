@@ -71,8 +71,10 @@ export async function createLandSnapshotLayer(
   const [FeatureLayer] = (await loadArcGISJSAPIModules(["esri/layers/FeatureLayer"])) as [
     new (props: Record<string, unknown>) => __esri.FeatureLayer,
   ];
+  // clone(), not toJSON(): JSON types ("esriFieldTypeString") are rejected by a
+  // client-side FeatureLayer ("invalid type for field"), seen live.
   const fields = (serverLayer.fields || []).map(
-    (field) => (field as unknown as { toJSON: () => unknown }).toJSON(),
+    (field) => (field as unknown as { clone: () => __esri.Field }).clone(),
   );
   return new FeatureLayer({
     id: `${LAND_SNAPSHOT_ID_PREFIX}${overlay}`,

@@ -516,6 +516,8 @@ async function showSnapshot(
   let snap: __esri.FeatureLayer;
   try {
     snap = await createLandSnapshotLayer(serverLayer, overlay, result.features);
+    // Load before it goes on the map: a copy that cannot load draws nothing (seen live).
+    await snap.load?.();
   } catch (error: unknown) {
     // No client-side copy: keep the tiled server layer instead of failing the sync.
     agroV5Log("land-layers:snapshot-fallback", { overlay, reason: error instanceof Error ? error.message : "layer build failed" }, "map");
