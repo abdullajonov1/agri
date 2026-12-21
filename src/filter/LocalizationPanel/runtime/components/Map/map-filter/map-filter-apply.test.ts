@@ -42,6 +42,9 @@ jest.mock("../../../../../../gis/feature-layer-data", () => ({
   isMapImageOwnedLayer: jest.fn(),
   safeLoadMapLayer: jest.fn(),
 }));
+jest.mock("../../../../../../gis/agri-map-zoom-signal", () => ({
+  beginAgriSelectionZoom: jest.fn(),
+}));
 jest.mock("../../localization-log", () => ({
   agriLog: jest.fn(),
   debugCatch: jest.fn(),
@@ -52,6 +55,7 @@ import * as target from "../../../../../localization/map-zoom-target";
 import * as shown from "../../../../../localization/map-shown-extent";
 import * as admin from "../../../../../../gis/agri-admin-boundary-layer";
 import * as fld from "../../../../../../gis/feature-layer-data";
+import { beginAgriSelectionZoom } from "../../../../../../gis/agri-map-zoom-signal";
 import { isShownRegionYearLayerOpaque } from "../../../../../localization/map-filter-apply";
 import { makeFakeHost, type FakeHost, type FakeHostInit } from "../../__test-utils__/fake-host";
 import { holdRegionYearParentsHidden } from "../region-year-layers";
@@ -110,8 +114,11 @@ const setup = (init: FakeHostInit = {}, view: FakeView = makeView()): Setup => {
   return { host, view };
 };
 
+const endSelectionZoom = jest.fn();
+
 beforeEach(() => {
   jest.clearAllMocks();
+  m(beginAgriSelectionZoom).mockReturnValue(endSelectionZoom);
   (window as unknown as { requestAnimationFrame: (cb: () => void) => number }).requestAnimationFrame = (cb) => { cb(); return 0; };
   m(policy.decideMapSurfaceCover).mockReturnValue({ coverMap: false, coverReason: "r", vhOnly: false });
   m(policy.shouldDeferCropForFastReveal).mockReturnValue(false);
@@ -137,6 +144,42 @@ beforeEach(() => {
   m(admin.queryAgriAdminBoundaryExtentOnly).mockResolvedValue({ extent: null, level: "none" });
   m(admin.clearAgriAdminBoundaries).mockResolvedValue(undefined);
   m(isShownRegionYearLayerOpaque).mockReturnValue(false);
+});
+
+describe("applyMapFiltersOptimized selection zoom signal", () => {
+  it("begins the selection zoom first and ends it once on success", async () => {
+    const { host } = setup();
+    await applyMapFiltersOptimized(host, { mode: "selection", reason: "region" });
+    expect(beginAgriSelectionZoom).toHaveBeenCalledTimes(1);
+    expect(endSelectionZoom).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the selection zoom on an early return", async () => {
+    const { host } = setup({ _isMounted: false });
+    await applyMapFiltersOptimized(host, { mode: "selection", reason: "region" });
+    expect(beginAgriSelectionZoom).toHaveBeenCalledTimes(1);
+    expect(endSelectionZoom).toHaveBeenCalledTimes(1);
+    expect(host.applyFiltersPersistent).not.toHaveBeenCalled();
+  });
+
+  it("ends the selection zoom when the apply throws", async () => {
+    m(policy.decideMapSurfaceCover).mockImplementation(() => { throw new Error("boom"); });
+    const { host } = setup();
+    await expect(applyMapFiltersOptimized(host, { mode: "selection", reason: "region" })).rejects.toThrow("boom");
+    expect(endSelectionZoom).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the zoom pending until the apply finishes", async () => {
+    let finishApply: () => void = () => undefined;
+    const { host } = setup({ applyFiltersPersistent: jest.fn(() => new Promise<void>((r) => { finishApply = r; })) });
+    const done = applyMapFiltersOptimized(host, { mode: "selection", reason: "region" });
+    await flush();
+    expect(beginAgriSelectionZoom).toHaveBeenCalledTimes(1);
+    expect(endSelectionZoom).not.toHaveBeenCalled();
+    finishApply();
+    await done;
+    expect(endSelectionZoom).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("applyMapFiltersOptimized guards", () => {

@@ -12,6 +12,7 @@ jest.mock("../shared/agri-access-config", () => ({
   getAccessWhere: (): string => mockGetAccess(),
 }));
 
+import { beginAgriSelectionZoom } from "./agri-map-zoom-signal";
 import {
   buildLandLayerWhere,
   holdInactiveLandLayersHidden,
@@ -486,7 +487,7 @@ describe("syncAgriLandLayers waits for the view to stop moving", () => {
     const r = reserveLayer();
     const { view } = movingView([r], false);
     const pending = syncAgriLandLayers(view, "reserve", SCOPE);
-    await jest.advanceTimersByTimeAsync(2900);
+    await jest.advanceTimersByTimeAsync(3200);
     expect(r.visible).toBe(false);
     await jest.advanceTimersByTimeAsync(200);
     await expect(pending).resolves.toBe(r);
@@ -506,6 +507,18 @@ describe("syncAgriLandLayers waits for the view to stop moving", () => {
     await expect(second).resolves.toBe(u);
     expect(r.visible).toBe(false);
     expect(u.visible).toBe(true);
+  });
+
+  it("does not show the tiled layer while a selection zoom is pending", async () => {
+    const r = reserveLayer();
+    const { view } = movingView([r], true);
+    const end = beginAgriSelectionZoom();
+    const pending = syncAgriLandLayers(view, "reserve", SCOPE);
+    await new Promise<void>((resolve) => { setTimeout(resolve, 500); });
+    expect(r.visible).toBe(false);
+    end();
+    await expect(pending).resolves.toBe(r);
+    expect(r.visible).toBe(true);
   });
 
   it("a view without `stationary` shows right after colouring", async () => {
@@ -565,4 +578,134 @@ describe("holdInactiveLandLayersHidden", () => {
     holdInactiveLandLayersHidden(view, () => null)();
     expect(remove).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("syncAgriLandLayers snapshot", () => {
+  const SNAP_PREFIX = "agri-land-snapshot-";
+  interface Coll { items: unknown[]; toArray: () => unknown[]; add: jest.Mock; remove: jest.Mock; indexOf: (l: unknown) => number }
+  const coll = (items: unknown[]): Coll => {
+    const c: Coll = {
+      items,
+      toArray: () => c.items.slice(),
+      add: jest.fn((l: unknown, i?: number) => { c.items.splice(i ?? c.items.length, 0, l); }),
+      remove: jest.fn((l: unknown) => { c.items = c.items.filter((x) => x !== l); }),
+      indexOf: (l) => c.items.indexOf(l),
+    };
+    return c;
+  };
+  const server = (): FakeLayer & { renderer: unknown; queryFeatures: jest.Mock; objectIdField: string } =>
+    ({
+      ...fakeLayer({ url: "https://x/Agri_reserve_land/FeatureServer/1" }),
+      renderer: { toJSON: () => ({ v: 1 }), clone: () => ({ toJSON: () => ({ v: 1 }) }) },
+      objectIdField: "OBJECTID",
+      fields: textFields.map((f) => ({ ...f, toJSON: () => ({ name: f.name, type: f.type }) })),
+      queryFeatures: jest.fn(async () => ({ features: [{}], exceededTransferLimit: false })),
+    });
+  const setup = (extra: unknown[] = []) => {
+    const s = server();
+    const layers = coll([s, ...extra]);
+    const map = {
+      layers,
+      get allLayers() { return { toArray: () => layers.toArray() }; },
+      add: layers.add,
+    };
+    const view = { map, spatialReference: { wkid: 1 } } as unknown as __esri.MapView;
+    return { s, layers, view };
+  };
+  const makeSnap = (id: string): FakeLayer & { id: string } =>
+    ({ ...fakeLayer({ title: "agri reserve land" }), id });
+  const ctorOf = () => {
+    mockLoad.mockImplementation(async () => [
+      function (this: Record<string, unknown>, props: Record<string, unknown>) {
+        Object.assign(this, props);
+      },
+    ]);
+  };
+
+  beforeEach(() => { mockLoad.mockReset(); ctorOf(); });
+
+  it("queries once, keeps the server layer hidden and shows the snapshot above it", async () => {
+    const { s, layers, view } = setup();
+    const out = (await syncAgriLandLayers(view, "reserve", SCOPE)) as unknown as { id: string; visible: boolean };
+    expect(s.queryFeatures).toHaveBeenCalledTimes(1);
+    expect(s.visible).toBe(false);
+    expect(out.id).toBe(`${SNAP_PREFIX}reserve`);
+    expect(out.visible).toBe(true);
+    expect(layers.items[1]).toBe(out);
+  });
+
+  it("reuses the snapshot for the same where and renderer", async () => {
+    const { s, view } = setup();
+    const a = await syncAgriLandLayers(view, "reserve", SCOPE);
+    const b = await syncAgriLandLayers(view, "reserve", SCOPE);
+    expect(b).toBe(a);
+    expect(s.queryFeatures).toHaveBeenCalledTimes(1);
+  });
+
+  it("a changed where queries again and removes the old snapshot", async () => {
+    const { s, layers, view } = setup();
+    const a = await syncAgriLandLayers(view, "reserve", SCOPE);
+    const b = await syncAgriLandLayers(view, "reserve", { ...SCOPE, viloyat: "Andijon viloyati" });
+    expect(b).not.toBe(a);
+    expect(s.queryFeatures).toHaveBeenCalledTimes(2);
+    expect(layers.items).not.toContain(a);
+    expect(layers.items[1]).toBe(b);
+  });
+
+  it("falls back to the tiled server layer when the snapshot is not possible", async () => {
+    const { s, view } = setup();
+    s.queryFeatures.mockResolvedValue({ features: [], exceededTransferLimit: true });
+    const out = await syncAgriLandLayers(view, "reserve", SCOPE);
+    expect(out).toBe(s);
+    expect(s.visible).toBe(true);
+  });
+
+  it("falls back to the tiled server layer when the snapshot layer cannot be built", async () => {
+    const { s, layers, view } = setup();
+    mockLoad.mockImplementation(async () => { throw new Error("module load failed"); });
+    const out = await syncAgriLandLayers(view, "reserve", SCOPE);
+    expect(out).toBe(s);
+    expect(s.visible).toBe(true);
+    expect(layers.items).toHaveLength(1);
+  });
+
+  it("the snapshot path does not wait for a pending selection zoom", async () => {
+    const { s, view } = setup();
+    const end = beginAgriSelectionZoom();
+    const out = await syncAgriLandLayers(view, "reserve", SCOPE);
+    end();
+    expect(out).not.toBe(s);
+    expect(out).not.toBeNull();
+  });
+
+  it("findMapLandLayer ignores snapshot layers and they are hidden when off or republic", async () => {
+    const snap = { ...makeSnap(`${SNAP_PREFIX}reserve`), visible: true };
+    const { s, view } = setup([snap]);
+    await syncAgriLandLayers(view, null, SCOPE);
+    expect(snap.visible).toBe(false);
+    snap.visible = true;
+    await syncAgriLandLayers(view, "reserve", { ...SCOPE, viloyat: "" });
+    expect(snap.visible).toBe(false);
+    expect(s.queryFeatures).not.toHaveBeenCalled();
+  });
+
+  it("switching overlay hides the other overlay's snapshot", async () => {
+    const snap = { ...makeSnap(`${SNAP_PREFIX}reserve`), visible: true };
+    const { view } = setup([snap, unusedLayer()]);
+    await syncAgriLandLayers(view, "unused", SCOPE);
+    expect(snap.visible).toBe(false);
+  });
+
+  it("a stale sync adds nothing", async () => {
+    const { layers, view } = setup();
+    const first = syncAgriLandLayers(view, "reserve", SCOPE);
+    const second = syncAgriLandLayers(view, "reserve", { ...SCOPE, viloyat: "Andijon viloyati" });
+    expect(await first).toBeNull();
+    await second;
+    expect(layers.items.filter((l) => String((l as { id?: string }).id).startsWith(SNAP_PREFIX))).toHaveLength(1);
+  });
+
+  function unusedLayer(): FakeLayer {
+    return fakeLayer({ title: "Agri unused land" });
+  }
 });
