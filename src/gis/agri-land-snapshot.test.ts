@@ -76,7 +76,10 @@ describe("createLandSnapshotLayer", () => {
     });
     mockLoad.mockResolvedValue([ctor]);
     const clonedRenderer = { type: "cloned" };
-    const field = { name: "turi", toJSON: () => ({ name: "turi" }) };
+    // Live: toJSON() gives type "esriFieldTypeString", which a client-side
+    // FeatureLayer rejects ("invalid type for field") — copy with clone().
+    const copy = { name: "turi", type: "string" };
+    const field = { name: "turi", type: "string", clone: () => copy, toJSON: () => ({ name: "turi", type: "esriFieldTypeString" }) };
     const server = {
       objectIdField: "OBJECTID",
       title: "agri reserve land",
@@ -94,7 +97,8 @@ describe("createLandSnapshotLayer", () => {
     expect(layer.visible).toBe(false);
     expect(layer.listMode).toBe("hide");
     expect(layer.spatialReference).toBe(SR);
-    expect(layer.fields).toEqual([{ name: "turi" }]);
+    expect(layer.fields).toEqual([copy]);
+    expect((layer.fields as unknown[])[0]).toBe(copy);
     expect(layer.fields).not.toBe(server.fields);
   });
 });

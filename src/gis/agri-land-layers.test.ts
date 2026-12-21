@@ -617,7 +617,7 @@ describe("syncAgriLandLayers snapshot", () => {
       ...fakeLayer({ url: "https://x/Agri_reserve_land/FeatureServer/1" }),
       renderer: { toJSON: () => ({ v: 1 }), clone: () => ({ toJSON: () => ({ v: 1 }) }) },
       objectIdField: "OBJECTID",
-      fields: textFields.map((f) => ({ ...f, toJSON: () => ({ name: f.name, type: f.type }) })),
+      fields: textFields.map((f) => ({ ...f, toJSON: () => ({ name: f.name, type: f.type }), clone: () => ({ name: f.name, type: f.type }) })),
       queryFeatures: jest.fn(async () => { throw new Error("map layer must not be queried"); }),
     });
   const setup = (extra: unknown[] = []) => {
@@ -684,6 +684,21 @@ describe("syncAgriLandLayers snapshot", () => {
     const out = await syncAgriLandLayers(view, "reserve", SCOPE);
     expect(out).toBe(s);
     expect(s.visible).toBe(true);
+  });
+
+  it("falls back to the tiled server layer when the snapshot layer fails to load", async () => {
+    const { s, layers, view } = setup();
+    // Live: a bad field list made the client-side layer fail to load and draw nothing.
+    mockLoad.mockImplementation(async () => [
+      function (this: Record<string, unknown>, props: Record<string, unknown>) {
+        Object.assign(this, props);
+        this.load = () => Promise.reject(new Error('invalid type for field "cadastral_"'));
+      },
+    ]);
+    const out = await syncAgriLandLayers(view, "reserve", SCOPE);
+    expect(out).toBe(s);
+    expect(s.visible).toBe(true);
+    expect(layers.items).toHaveLength(1);
   });
 
   it("falls back to the tiled server layer when the snapshot layer cannot be built", async () => {
