@@ -15,9 +15,10 @@ const NO_MATCH_WHERE = "1=0";
 
 export const LAND_SNAPSHOT_ID_PREFIX = "agri-land-snapshot-";
 
-export interface LandSnapshot {
-  features: __esri.Graphic[];
-}
+export type LandSnapshotResult =
+  | { kind: "ok"; features: __esri.Graphic[] }
+  | { kind: "too-large" }
+  | { kind: "failed" };
 
 function recordCap(layer: __esri.FeatureLayer): number {
   const json = ((layer as unknown as { sourceJSON?: Record<string, unknown> }).sourceJSON ?? {});
@@ -26,13 +27,13 @@ function recordCap(layer: __esri.FeatureLayer): number {
   return Math.min(LAND_SNAPSHOT_MAX, server);
 }
 
-/** Exactly one query; null means "keep the tiled server layer". */
+/** Exactly one query; anything but "ok" keeps the tiled server layer. */
 export async function queryLandSnapshot(
   serverLayer: __esri.FeatureLayer,
   where: string,
   outSpatialReference: __esri.SpatialReference,
-): Promise<LandSnapshot | null> {
-  if (!where || where === NO_MATCH_WHERE) return null;
+): Promise<LandSnapshotResult> {
+  if (!where || where === NO_MATCH_WHERE) return { kind: "failed" };
   const started = Date.now();
   try {
     const result = await serverLayer.queryFeatures({
@@ -46,18 +47,18 @@ export async function queryLandSnapshot(
     } as unknown as __esri.Query);
     if (result.exceededTransferLimit) {
       agroV5Log("land-layers:snapshot-fallback", { reason: "exceededTransferLimit" });
-      return null;
+      return { kind: "too-large" };
     }
     agroV5Log("land-layers:snapshot", {
       count: result.features.length,
       ms: Date.now() - started,
     });
-    return { features: result.features };
+    return { kind: "ok", features: result.features };
   } catch (error: unknown) {
     agroV5Log("land-layers:snapshot-fallback", {
       reason: error instanceof Error ? error.message : "query failed",
     });
-    return null;
+    return { kind: "failed" };
   }
 }
 

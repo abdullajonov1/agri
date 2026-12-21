@@ -13,14 +13,14 @@ import {
   combineAccessWhereIfFieldsExist,
   getAccessWhere,
 } from "../shared/agri-access-config";
-import { getAgriReserveLandUrl } from "./agri-reserve-land-data-source";
-import { getAgriUnusedLandUrl } from "./agri-unused-land-data-source";
+import { getAgriReserveLandLayer, getAgriReserveLandUrl } from "./agri-reserve-land-data-source";
+import { getAgriUnusedLandLayer, getAgriUnusedLandUrl } from "./agri-unused-land-data-source";
 import type { AgriLandOverlay } from "../store/agri-land-overlay-store";
 import { collectRegionYearLeafLayers } from "./feature-layer/lookup/lookup-region-year";
 import type { AgriMapLike } from "./agri-layer-types";
 import { whenAgriSelectionZoomSettled } from "./agri-map-zoom-signal";
 import { agroV5Log } from "./agri-debug-log";
-import { isAgriCacheOn } from "../shared/agri-cache-switch";
+import { isAgriCacheOn, onCacheOffReset } from "../shared/agri-cache-switch";
 import {
   LAND_SNAPSHOT_ID_PREFIX,
   createLandSnapshotLayer,
@@ -437,7 +437,8 @@ export async function syncAgriLandLayers(
   requestLandColourFields(layer);
   const where = buildLandLayerWhere(layer, scope);
   const crop = active === "reserve" ? reserveCropWhere.trim() : "";
-  layer.definitionExpression = !where ? "1=0" : crop ? `(${where}) AND (${crop})` : where;
+  // Not assigned yet: a tiled layer must not refetch for a filter it may never show.
+  const effectiveWhere = !where ? "1=0" : crop ? `(${where}) AND (${crop})` : where;
   if (where && beforeShow) {
     const isStale = (): boolean => sync !== latestSync;
     try {
@@ -448,18 +449,33 @@ export async function syncAgriLandLayers(
     if (isStale()) return null;
   }
   requestRendererFields(layer);
-  const effectiveWhere = layer.definitionExpression;
   if (where) {
     const snapshot = await showSnapshot(view, active, layer, effectiveWhere, () => sync !== latestSync);
     if (snapshot) return snapshot;
     if (sync !== latestSync) return null;
   }
+  layer.definitionExpression = effectiveWhere;
   const stale = findSnapshotLayer(map, active);
   if (stale) stale.visible = false;
   await waitUntilViewStops(view);
   if (sync !== latestSync) return null;
   layer.visible = true;
   return where ? layer : null;
+}
+
+const tooLargeSelections = new Set<string>();
+
+/** Forget which selections were too large for one answer. */
+export function forgetTooLargeLandSelections(): void {
+  tooLargeSelections.clear();
+}
+
+onCacheOffReset(forgetTooLargeLandSelections);
+
+/** The panels' off-map layer: shared, already loaded, no definitionExpression. */
+async function getLandQueryLayer(overlay: AgriLandOverlay): Promise<__esri.FeatureLayer> {
+  const handle = overlay === "reserve" ? await getAgriReserveLandLayer() : await getAgriUnusedLandLayer();
+  return handle.layer as __esri.FeatureLayer;
 }
 
 const snapshotKeys = new WeakMap<__esri.FeatureLayer, string>();
@@ -484,8 +500,19 @@ async function showSnapshot(
     existing.visible = true;
     return existing;
   }
-  const result = await queryLandSnapshot(serverLayer, where, view.spatialReference);
-  if (isStale() || !result) return null;
+  const tooLargeKey = `${overlay}|${where}`;
+  if (!isAgriCacheOn()) tooLargeSelections.clear();
+  if (tooLargeSelections.has(tooLargeKey)) return null;
+  let queryLayer: __esri.FeatureLayer;
+  try {
+    queryLayer = await getLandQueryLayer(overlay);
+  } catch (error: unknown) {
+    agroV5Log("land-layers:snapshot-fallback", { overlay, reason: error instanceof Error ? error.message : "query layer failed" }, "map");
+    return null;
+  }
+  const result = await queryLandSnapshot(queryLayer, where, view.spatialReference);
+  if (result.kind === "too-large" && isAgriCacheOn()) tooLargeSelections.add(tooLargeKey);
+  if (isStale() || result.kind !== "ok") return null;
   let snap: __esri.FeatureLayer;
   try {
     snap = await createLandSnapshotLayer(serverLayer, overlay, result.features);
