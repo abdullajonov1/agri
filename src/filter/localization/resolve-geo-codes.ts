@@ -10,6 +10,25 @@ export type GeoCodeHelpers = {
   makeRegionDistrictKey: (raw: string | null | undefined) => string;
 };
 
+const CITY_KEY_SUFFIX = "#city";
+const CITY_NAME_SUFFIX = " shahri";
+const DISTRICT_CODE_LENGTH = 7;
+const CITY_DIGIT_INDEX = 4;
+
+/** SOATO: 7-digit district code whose 5th digit is 4 is a city (shahar). */
+function isCityDistrictCode(code: number): boolean {
+  const s = String(code);
+  return s.length === DISTRICT_CODE_LENGTH && s[CITY_DIGIT_INDEX] === "4";
+}
+
+function endsWithCitySuffix(key: string): boolean {
+  return key.endsWith(CITY_NAME_SUFFIX);
+}
+
+function stripCitySuffix(key: string): string {
+  return key.slice(0, key.length - CITY_NAME_SUFFIX.length).trim();
+}
+
 export function resolveRegionNumberFromMaps(
   rawViloyat: string,
   viloyatToRegion: Record<string, number>,
@@ -99,7 +118,7 @@ export function storeScopedRegionDistrictMapping(
   }
   if (!(tumanKey && Number.isFinite(district))) return;
 
-  const put = (key: string) => {
+  const put = (key: string): void => {
     const prevVote = votes?.[key] ?? 0;
     // Agri_table sometimes attaches the wrong district code to a tuman name
     // (Qamashi rows tagged with Yakkabog' SOATO). Keep the code with the
@@ -110,11 +129,16 @@ export function storeScopedRegionDistrictMapping(
     }
   };
 
-  if (Number.isFinite(region)) {
-    put(`region:${region}|${tumanKey}`);
-  }
-  if (viloyatKey) {
-    put(`viloyat:${viloyatKey}|${tumanKey}`);
+  const scopes: string[] = [];
+  if (Number.isFinite(region)) scopes.push(`region:${region}|`);
+  if (viloyatKey) scopes.push(`viloyat:${viloyatKey}|`);
+  for (const scope of scopes) put(`${scope}${tumanKey}`);
+
+  if (!isCityDistrictCode(district)) return;
+  const cityNames = [tumanKey];
+  if (endsWithCitySuffix(tumanKey)) cityNames.push(stripCitySuffix(tumanKey));
+  for (const scope of scopes) {
+    for (const name of cityNames) put(`${scope}${name}${CITY_KEY_SUFFIX}`);
   }
 }
 
@@ -143,7 +167,14 @@ export function resolveDistrictNumberFromMaps(
     viloyatToRegion,
     helpers,
   );
-  for (const key of keys) {
+  const tumanKey = helpers.makeRegionDistrictKey(rawTuman);
+  const cityKeys = endsWithCitySuffix(tumanKey)
+    ? keys.flatMap((key) => [
+        `${key}${CITY_KEY_SUFFIX}`,
+        `${key.slice(0, key.length - tumanKey.length)}${stripCitySuffix(tumanKey)}${CITY_KEY_SUFFIX}`,
+      ])
+    : [];
+  for (const key of [...cityKeys, ...keys]) {
     const districtNum = tumanToDistrict[key];
     if (districtNum !== undefined && Number.isFinite(districtNum)) {
       return districtNum;

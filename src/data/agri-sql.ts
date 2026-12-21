@@ -120,8 +120,11 @@ export function buildTumanEqualsSql(field: string, raw: unknown): string {
     }
   }
 
+  const isCity = lower.endsWith(" shahri");
   const candidates = Array.from(
-    new Set([s, base, base ? `${base} tumani` : ""].filter(Boolean)),
+    new Set(
+      [s, base, base && !isCity ? `${base} tumani` : ""].filter(Boolean),
+    ),
   );
   const parts = candidates
     .map((c) => eqAposSmart(field, c))
